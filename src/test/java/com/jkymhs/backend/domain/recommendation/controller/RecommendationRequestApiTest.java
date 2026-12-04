@@ -22,6 +22,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -115,12 +116,23 @@ class RecommendationRequestApiTest extends RecommendationTestSupport {
     }
 
     @Test
-    @DisplayName("꼭 포함할 장소는 5개까지이고, 없는 장소는 404, 기간·지역이 안 맞으면 막지 않고 경고만 준다")
+    @DisplayName("꼭 포함할 장소는 10개까지이고, 없는 장소는 404, 기간·지역이 안 맞으면 막지 않고 경고만 준다")
     void requiredPlaces() throws Exception {
-        request(token, body(TODAY, TODAY, "friends", ", \"requiredContentIds\": [1001, 1002, 1003, 1004, 1005, 1006]"))
+        request(token, body(TODAY, TODAY.plusDays(3), "friends",
+                ", \"requiredContentIds\": [1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010, 1011]"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("SCHEDULE_LIMIT_EXCEEDED"))
-                .andExpect(jsonPath("$.message").value("꼭 포함할 장소는 최대 5개까지 고를 수 있습니다."));
+                .andExpect(jsonPath("$.message").value("꼭 포함할 장소는 최대 10개까지 고를 수 있습니다."));
+        // 같은 id가 겹치면 한 번만 세므로 11개를 보내도 서로 다른 장소가 10개면 받는다
+        MvcResult ten = request(token, body(TODAY, TODAY.plusDays(3), "friends",
+                ", \"requiredContentIds\": [1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010, 1001]"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.warnings", hasSize(0)))
+                .andReturn();
+        assertThat(jdbcTemplate.queryForList(
+                "SELECT content_id FROM recommendation_required_places WHERE request_id = ? ORDER BY sort_order",
+                Long.class, longAt(ten, "$.requestId")))
+                .containsExactly(1001L, 1002L, 1003L, 1004L, 1005L, 1006L, 1007L, 1008L, 1009L, 1010L);
         request(token, body(TODAY, TODAY, "friends", ", \"requiredContentIds\": [999999]"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"))
@@ -148,17 +160,78 @@ class RecommendationRequestApiTest extends RecommendationTestSupport {
             assertThat(required).containsExactlyInAnyOrder(4001, 4002);
         }
         assertThat(jdbcTemplate.queryForList(
-                "SELECT content_id FROM recommendation_required_places ORDER BY sort_order", Long.class))
+                "SELECT content_id FROM recommendation_required_places WHERE request_id = ? ORDER BY sort_order",
+                Long.class, longAt(accepted, "$.requestId")))
                 .containsExactly(4001L, 4002L);
     }
 
     @Test
-    @DisplayName("오늘 10회를 쓰면 429이고, 실패한 요청은 세지 않는다")
+    @DisplayName("꼭 포함할 장소가 일수 × 하루 최대(여유롭게 3곳, 아이와 가면 2곳)를 넘으면 행을 만들지 않고 422이며, 딱 맞으면 받는다")
+    void paceCapacity() throws Exception {
+        request(token, body(TODAY, TODAY, "friends", ", \"requiredContentIds\": [1001, 1002, 1003, 1004]"))
+                .andExpect(status().is(422))
+                .andExpect(jsonPath("$.code").value("PACE_CAPACITY_EXCEEDED"))
+                .andExpect(jsonPath("$.message").value("꼭 포함할 장소가 여행 기간에 넣을 수 있는 수보다 많습니다."));
+        request(token, body(TODAY, TODAY.plusDays(1), "friends",
+                ", \"requiredContentIds\": [1001, 1002, 1003, 1004, 1005, 1006, 1007], \"allowOverPace\": false"))
+                .andExpect(status().is(422))
+                .andExpect(jsonPath("$.code").value("PACE_CAPACITY_EXCEEDED"));
+        request(token, body(TODAY, TODAY, "kids",
+                ", \"childAgeGroup\": \"ELEMENTARY\", \"requiredContentIds\": [1001, 1002, 1003]"))
+                .andExpect(status().is(422))
+                .andExpect(jsonPath("$.code").value("PACE_CAPACITY_EXCEEDED"));
+        assertThat(requestRepository.count()).isZero();
+        assertThat((Integer) read(mockMvc.perform(auth(get("/api/recommendations/quota"), token)).andReturn(),
+                "$.used")).isZero();
+
+        request(token, body(TODAY, TODAY, "friends", ", \"requiredContentIds\": [1001, 1002, 1003]"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.left").value(9));
+        request(token, body(TODAY, TODAY.plusDays(1), "kids",
+                ", \"childAgeGroup\": \"ELEMENTARY\", \"requiredContentIds\": [1001, 1002, 1003, 1004]"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.left").value(8));
+    }
+
+    @Test
+    @DisplayName("allowOverPace=true면 용량을 넘어도 받고, 하루 장소 수를 올려서 꼭 포함할 장소가 모든 코스에 다 들어간다")
+    void allowOverPace() throws Exception {
+        long requestId = recommend(token, body(TODAY, TODAY, "friends",
+                ", \"requiredContentIds\": [1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010],"
+                        + " \"allowOverPace\": true"));
+
+        assertThat(requestRepository.findById(requestId).orElseThrow().isAllowOverPace()).isTrue();
+        MvcResult result = result(token, requestId);
+        assertThat((String) read(result, "$.status")).isEqualTo("DONE");
+        for (int c = 0; c < 3; c++) {
+            List<Integer> required = read(result,
+                    "$.courses[" + c + "].days[*].items[?(@.type == 'place' && @.isRequired == true)].contentId");
+            assertThat(required).containsExactlyInAnyOrder(1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010);
+        }
+    }
+
+    @Test
+    @DisplayName("allowOverPace만 다른 요청은 같은 조건으로 보지 않는다")
+    void dedupeDistinguishesAllowOverPace() throws Exception {
+        String required = ", \"requiredContentIds\": [1001, 1002]";
+        long first = recommend(token, body(TODAY, TODAY, "friends", required));
+        jdbcTemplate.update("UPDATE recommendation_requests SET status = 'PENDING' WHERE id = ?", first);
+
+        long second = recommend(token, body(TODAY, TODAY, "friends", required + ", \"allowOverPace\": true"));
+        assertThat(second).isNotEqualTo(first);
+        assertThat(recommend(token, body(TODAY, TODAY, "friends", required + ", \"allowOverPace\": false")))
+                .isEqualTo(first);
+    }
+
+    @Test
+    @DisplayName("오늘 10회를 쓰면 429이고, 실패한 요청과 기본 추천 코스(FALLBACK)는 세지 않는다")
     void dailyLimit() throws Exception {
         for (int i = 0; i < 9; i++) {
             insertRequest(user.getId(), RecommendationStatus.DONE, LocalDateTime.now(clock));
         }
         insertRequest(user.getId(), RecommendationStatus.FAILED, LocalDateTime.now(clock));
+        insertRequest(user.getId(), RecommendationStatus.FALLBACK, LocalDateTime.now(clock));
+        insertRequest(user.getId(), RecommendationStatus.FALLBACK, LocalDateTime.now(clock));
         request(token, body()).andExpect(status().isAccepted()).andExpect(jsonPath("$.left").value(0));
 
         request(token, body(TODAY, TODAY, "couple", ""))

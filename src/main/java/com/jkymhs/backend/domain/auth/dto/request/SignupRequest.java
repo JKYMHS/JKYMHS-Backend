@@ -46,7 +46,9 @@ public record SignupRequest(
     }
 
     /**
-     * 5개 항목 모두 true/false를 보내야 한다 (빠지면 400). 선택 항목에 값이 없을 때 "미동의"로 짐작하지 않는다.
+     * 기존 5개 항목은 모두 true/false를 보내야 한다 (빠지면 400). 선택 항목에 값이 없을 때 "미동의"로 짐작하지 않는다.
+     * location만 예외로, 빠지거나 null이면 미동의(false)로 저장한다. 나중에 추가된 항목이라 이 필드를 모르는 기존 FE의
+     * 가입 요청이 400이 되지 않게 하려는 것이다 (추가 전에도 가입 시 위치 동의는 항상 false로 저장됐다).
      */
     public record Consents(
             @NotNull(message = "필수 약관에 모두 동의해야 합니다.")
@@ -65,7 +67,10 @@ public record SignupRequest(
             Boolean behaviorData,
 
             @NotNull(message = "선택 약관 동의 여부를 입력해주세요.")
-            Boolean emailNotification
+            Boolean emailNotification,
+
+            // 선택 항목. 빠지면 미동의 (위 설명 참고)
+            Boolean location
     ) {
 
         public Set<ConsentType> agreedTypes() {
@@ -78,6 +83,9 @@ public record SignupRequest(
             }
             if (privacy) {
                 agreed.add(ConsentType.PRIVACY);
+            }
+            if (Boolean.TRUE.equals(location)) {
+                agreed.add(ConsentType.LOCATION);
             }
             if (behaviorData) {
                 agreed.add(ConsentType.BEHAVIOR_DATA);

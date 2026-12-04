@@ -74,6 +74,23 @@ class RecommendationRetryApiTest extends RecommendationTestSupport {
     }
 
     @Test
+    @DisplayName("다시 추천은 직전 요청의 allowOverPace를 이어받아 용량을 넘어도 받고 꼭 포함할 장소를 모두 넣는다")
+    void retryKeepsAllowOverPace() throws Exception {
+        long first = recommend(token, body(TODAY, TODAY, "friends",
+                ", \"requiredContentIds\": [1001, 1002, 1003, 1004, 1005], \"allowOverPace\": true"));
+
+        long second = longAt(retry(first, "{}").andExpect(status().isAccepted()).andReturn(), "$.requestId");
+
+        assertThat(requestRepository.findById(second).orElseThrow().isAllowOverPace()).isTrue();
+        MvcResult result = result(token, second);
+        for (int c = 0; c < 3; c++) {
+            List<Integer> required = read(result,
+                    "$.courses[" + c + "].days[*].items[?(@.type == 'place' && @.isRequired == true)].contentId");
+            assertThat(required).containsExactlyInAnyOrder(1001, 1002, 1003, 1004, 1005);
+        }
+    }
+
+    @Test
     @DisplayName("결과가 없거나(실패·만료·Redis에서 사라짐) 남의 요청이면 404, 횟수를 다 쓰면 429다")
     void errors() throws Exception {
         RecommendationRequest failed = insertRequest(user.getId(), RecommendationStatus.FAILED, LocalDateTime.now(clock));

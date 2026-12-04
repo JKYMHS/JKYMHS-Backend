@@ -115,9 +115,12 @@ public class RecommendationWorker {
         }
 
         int[] perDay = placesPerDay(preference.pace(), request.getCompanion());
+        // 검증기와 기본 코스가 모두 하루 최대값까지만 넣으므로, 넘어도 된다고 했으면 꼭 포함할 장소가 다 들어가게 올린다
+        int maxPerDay = request.isAllowOverPace()
+                ? Math.max(perDay[1], Math.ceilDiv(requiredIds.size(), request.days())) : perDay[1];
         CourseContext context = new CourseContext(
                 candidates.stream().collect(Collectors.toMap(Candidate::id, c -> c, (a, b) -> a, LinkedHashMap::new)),
-                requiredIds, request.getStartDate(), request.days(), perDay[0], perDay[1],
+                requiredIds, request.getStartDate(), request.days(), perDay[0], maxPerDay,
                 request.getCompanion() == Companion.KIDS, request.getStartTime(), preference.timeOfDay().startTime(),
                 request.getOriginName(), new LatLng(request.getOriginLat().doubleValue(), request.getOriginLng().doubleValue()),
                 COURSES);
