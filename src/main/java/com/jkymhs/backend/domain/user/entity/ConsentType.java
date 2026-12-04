@@ -13,7 +13,7 @@ public enum ConsentType {
     AGE_14(true),
     TERMS(true),
     PRIVACY(true),
-    // 추천 출발지를 "현재 위치"로 쓸 때 FE가 먼저 확인한다. 가입 화면에서는 받지 않아서 가입 시에는 false로 저장된다
+    // 추천 출발지를 "현재 위치"로 쓸 때 FE가 먼저 확인한다. 가입 요청의 consents.location으로 받고, 값이 없으면 false로 저장된다
     LOCATION(false),
     BEHAVIOR_DATA(false),
     EMAIL_NOTIFICATION(false);
