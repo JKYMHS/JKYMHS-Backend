@@ -21,6 +21,7 @@ public record RecommendationConditions(
         Companion companion,
         ChildAgeGroup childAgeGroup,
         boolean indoor,
-        Long targetTripId
+        Long targetTripId,
+        boolean allowOverPace
 ) {
 }

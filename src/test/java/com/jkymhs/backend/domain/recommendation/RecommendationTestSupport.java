@@ -123,7 +123,7 @@ public abstract class RecommendationTestSupport extends TripApiTestSupport {
     protected RecommendationRequest insertRequest(long userId, RecommendationStatus status, LocalDateTime requestedAt) {
         RecommendationConditions conditions = new RecommendationConditions(seoulId, TODAY, TODAY.plusDays(1),
                 LocalTime.of(10, 0), "서울역", "서울 용산구 한강대로 405", ORIGIN_LAT, ORIGIN_LNG, Companion.FRIENDS, null,
-                false, null);
+                false, null, false);
         RecommendationRequest request = requestRepository.save(RecommendationRequest.create(userId, conditions,
                 PlanSource.AI, null, List.of(), "key-" + System.nanoTime(), requestedAt, Duration.ofHours(24)));
         if (status != RecommendationStatus.PENDING) {

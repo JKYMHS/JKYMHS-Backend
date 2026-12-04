@@ -22,6 +22,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -162,6 +163,64 @@ class RecommendationRequestApiTest extends RecommendationTestSupport {
                 "SELECT content_id FROM recommendation_required_places WHERE request_id = ? ORDER BY sort_order",
                 Long.class, longAt(accepted, "$.requestId")))
                 .containsExactly(4001L, 4002L);
+    }
+
+    @Test
+    @DisplayName("꼭 포함할 장소가 일수 × 하루 최대(여유롭게 3곳, 아이와 가면 2곳)를 넘으면 행을 만들지 않고 422이며, 딱 맞으면 받는다")
+    void paceCapacity() throws Exception {
+        request(token, body(TODAY, TODAY, "friends", ", \"requiredContentIds\": [1001, 1002, 1003, 1004]"))
+                .andExpect(status().is(422))
+                .andExpect(jsonPath("$.code").value("PACE_CAPACITY_EXCEEDED"))
+                .andExpect(jsonPath("$.message").value("꼭 포함할 장소가 여행 기간에 넣을 수 있는 수보다 많습니다."));
+        request(token, body(TODAY, TODAY.plusDays(1), "friends",
+                ", \"requiredContentIds\": [1001, 1002, 1003, 1004, 1005, 1006, 1007], \"allowOverPace\": false"))
+                .andExpect(status().is(422))
+                .andExpect(jsonPath("$.code").value("PACE_CAPACITY_EXCEEDED"));
+        request(token, body(TODAY, TODAY, "kids",
+                ", \"childAgeGroup\": \"ELEMENTARY\", \"requiredContentIds\": [1001, 1002, 1003]"))
+                .andExpect(status().is(422))
+                .andExpect(jsonPath("$.code").value("PACE_CAPACITY_EXCEEDED"));
+        assertThat(requestRepository.count()).isZero();
+        assertThat((Integer) read(mockMvc.perform(auth(get("/api/recommendations/quota"), token)).andReturn(),
+                "$.used")).isZero();
+
+        request(token, body(TODAY, TODAY, "friends", ", \"requiredContentIds\": [1001, 1002, 1003]"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.left").value(9));
+        request(token, body(TODAY, TODAY.plusDays(1), "kids",
+                ", \"childAgeGroup\": \"ELEMENTARY\", \"requiredContentIds\": [1001, 1002, 1003, 1004]"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.left").value(8));
+    }
+
+    @Test
+    @DisplayName("allowOverPace=true면 용량을 넘어도 받고, 하루 장소 수를 올려서 꼭 포함할 장소가 모든 코스에 다 들어간다")
+    void allowOverPace() throws Exception {
+        long requestId = recommend(token, body(TODAY, TODAY, "friends",
+                ", \"requiredContentIds\": [1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010],"
+                        + " \"allowOverPace\": true"));
+
+        assertThat(requestRepository.findById(requestId).orElseThrow().isAllowOverPace()).isTrue();
+        MvcResult result = result(token, requestId);
+        assertThat((String) read(result, "$.status")).isEqualTo("DONE");
+        for (int c = 0; c < 3; c++) {
+            List<Integer> required = read(result,
+                    "$.courses[" + c + "].days[*].items[?(@.type == 'place' && @.isRequired == true)].contentId");
+            assertThat(required).containsExactlyInAnyOrder(1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010);
+        }
+    }
+
+    @Test
+    @DisplayName("allowOverPace만 다른 요청은 같은 조건으로 보지 않는다")
+    void dedupeDistinguishesAllowOverPace() throws Exception {
+        String required = ", \"requiredContentIds\": [1001, 1002]";
+        long first = recommend(token, body(TODAY, TODAY, "friends", required));
+        jdbcTemplate.update("UPDATE recommendation_requests SET status = 'PENDING' WHERE id = ?", first);
+
+        long second = recommend(token, body(TODAY, TODAY, "friends", required + ", \"allowOverPace\": true"));
+        assertThat(second).isNotEqualTo(first);
+        assertThat(recommend(token, body(TODAY, TODAY, "friends", required + ", \"allowOverPace\": false")))
+                .isEqualTo(first);
     }
 
     @Test

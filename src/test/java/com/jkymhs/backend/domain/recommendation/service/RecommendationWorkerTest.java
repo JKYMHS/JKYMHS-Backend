@@ -36,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * 추천 작업을 직접 부른다. AI 응답은 worker의 aiCourseClient를 바꿔 끼워서 정한다 (끝나면 mock으로 되돌림).
@@ -158,6 +159,36 @@ class RecommendationWorkerTest extends RecommendationTestSupport {
         MvcResult quota = mockMvc.perform(auth(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
                 .get("/api/recommendations/quota"), token)).andReturn();
         assertThat((Integer) read(quota, "$.used")).isZero();
+    }
+
+    @Test
+    @DisplayName("allowOverPace=true인데 AI가 실패하면 기본 추천 코스도 하루 장소 수를 올려 꼭 포함할 장소를 모두 넣는다")
+    void allowOverPaceFallback() throws Exception {
+        loadSeoulPlaces();
+        List<AiCourseRequest> calls = new ArrayList<>();
+        useAi(request -> {
+            calls.add(request);
+            throw new AiTimeoutException("timeout", null);
+        });
+
+        MvcResult accepted = request(token, body(TODAY, TODAY.plusDays(1), "friends",
+                ", \"requiredContentIds\": [1001, 1002, 1003, 1004, 1005, 1006, 1007], \"allowOverPace\": true"))
+                .andExpect(status().isAccepted())
+                .andReturn();
+        long requestId = longAt(accepted, "$.requestId");
+
+        assertThat(statusOf(requestId)).isEqualTo("FALLBACK");
+        assertThat(calls).singleElement().satisfies(call -> assertThat(call.rules().placesPerDay().max()).isEqualTo(4));
+        MvcResult result = result(token, requestId);
+        for (int c = 0; c < 3; c++) {
+            List<Integer> required = read(result,
+                    "$.courses[" + c + "].days[*].items[?(@.type == 'place' && @.isRequired == true)].contentId");
+            assertThat(required).containsExactlyInAnyOrder(1001, 1002, 1003, 1004, 1005, 1006, 1007);
+            for (int d = 0; d < 2; d++) {
+                List<?> places = read(result, "$.courses[" + c + "].days[" + d + "].items[?(@.type == 'place')]");
+                assertThat(places).hasSizeLessThanOrEqualTo(4);
+            }
+        }
     }
 
     @Test

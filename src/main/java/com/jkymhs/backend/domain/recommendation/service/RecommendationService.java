@@ -133,7 +133,8 @@ public class RecommendationService {
 
     /**
      * @throws CustomException 400 SCHEDULE_LIMIT_EXCEEDED(기간·지난 날짜·꼭 포함 11개 이상), 400 INVALID_INPUT(아이 나이, 지역),
-     *                         403/404 targetTripId, 404 꼭 포함 장소, 429 AI_DAILY_LIMIT_EXCEEDED, 503 AI_SERVICE_UNAVAILABLE
+     *                         403/404 targetTripId, 404 꼭 포함 장소, 422 PACE_CAPACITY_EXCEEDED,
+     *                         429 AI_DAILY_LIMIT_EXCEEDED, 503 AI_SERVICE_UNAVAILABLE
      */
     public RecommendationAcceptedResponse create(Long userId, RecommendationCreateRequest body) {
         LocalDateTime now = LocalDateTime.now(clock);
@@ -157,7 +158,8 @@ public class RecommendationService {
         ChildAgeGroup childAgeGroup = body.companion() == Companion.KIDS ? body.childAgeGroup() : null;
         RecommendationConditions conditions = new RecommendationConditions(body.regionId(), body.startDate(),
                 body.endDate(), startTime, body.origin().name().trim(), body.origin().address(), body.origin().lat(),
-                body.origin().lng(), body.companion(), childAgeGroup, body.indoorPreferred(), body.targetTripId());
+                body.origin().lng(), body.companion(), childAgeGroup, body.indoorPreferred(), body.targetTripId(),
+                body.overPaceAllowed());
 
         Submitted submitted = submit(userId, conditions, districtIds, requiredIds, PlanSource.AI, null, List.of(), now);
         return new RecommendationAcceptedResponse(submitted.requestId(), null, RecommendationStatus.PENDING,
@@ -167,7 +169,7 @@ public class RecommendationService {
     /**
      * 직전 결과와 같은 조건으로 한 번 더 추천한다 (1회 차감). 빼달라고 한 곳과 직전 코스의 장소는 점수를 깎는다.
      *
-     * @throws CustomException 404 이전 결과 만료, 429, 503
+     * @throws CustomException 404 이전 결과 만료, 422 (그사이 취향의 일정 강도가 바뀐 경우), 429, 503
      */
     public RecommendationAcceptedResponse retry(Long userId, Long requestId, RecommendationRetryRequest body) {
         LocalDateTime now = LocalDateTime.now(clock);
@@ -183,7 +185,7 @@ public class RecommendationService {
                 previous.getStartDate(), previous.getEndDate(), previous.getStartTime(), previous.getOriginName(),
                 previous.getOriginAddress(), previous.getOriginLat().doubleValue(), previous.getOriginLng().doubleValue(),
                 previous.getCompanion(), previous.getChildAgeGroup(), previous.isIndoorPreferred(),
-                previous.getTargetTripId());
+                previous.getTargetTripId(), previous.isAllowOverPace());
         RecommendationRetryRequest retry = body == null ? RecommendationRetryRequest.EMPTY : body;
 
         Submitted submitted = submit(userId, conditions, districtIds, requiredIds, PlanSource.AI_RETRY,
@@ -227,6 +229,7 @@ public class RecommendationService {
     private Submitted submit(Long userId, RecommendationConditions conditions, List<Long> districtIds,
                              List<Long> requiredIds, PlanSource source, Long previousRequestId, List<Long> excludedIds,
                              LocalDateTime now) {
+        validatePaceCapacity(userId, conditions, requiredIds.size());
         String key = conditionsKey(conditions, districtIds, requiredIds, previousRequestId, excludedIds);
         Submitted submitted = transactionTemplate.execute(status -> {
             userService.getByIdForUpdate(userId);
@@ -291,6 +294,20 @@ public class RecommendationService {
         }
     }
 
+    private void validatePaceCapacity(Long userId, RecommendationConditions conditions, int required) {
+        if (conditions.allowOverPace() || required == 0) {
+            return;
+        }
+        int days = (int) (conditions.endDate().toEpochDay() - conditions.startDate().toEpochDay()) + 1;
+        int maxPerDay = RecommendationWorker.placesPerDay(preferenceService.getEffective(userId).pace(),
+                conditions.companion())[1];
+        int capacity = days * maxPerDay;
+        if (required > capacity) {
+            throw new CustomException(ErrorCode.PACE_CAPACITY_EXCEEDED,
+                    "꼭 포함할 장소 " + required + "곳 > 일정 용량 " + days + "일 × " + maxPerDay + "곳");
+        }
+    }
+
     // 꼭 포함할 장소가 없거나 지워졌으면 404, 기간·지역이 안 맞으면 경고만 (FE: 고를 수는 있게 둔다, §4 #22)
     private List<RecommendationAcceptedResponse.Warning> requiredWarnings(List<Long> requiredIds,
                                                                           RecommendationCreateRequest body,
@@ -352,7 +369,7 @@ public class RecommendationService {
                 String.valueOf(c.originAddress()), String.valueOf(c.originLat()), String.valueOf(c.originLng()),
                 c.companion().name(), String.valueOf(c.childAgeGroup()), String.valueOf(c.indoor()),
                 requiredIds.toString(), String.valueOf(c.targetTripId()), String.valueOf(previousRequestId),
-                excludedIds.stream().sorted().toList().toString());
+                excludedIds.stream().sorted().toList().toString(), String.valueOf(c.allowOverPace()));
         try {
             byte[] hash = MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(hash);

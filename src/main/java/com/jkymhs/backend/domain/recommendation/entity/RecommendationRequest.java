@@ -22,6 +22,7 @@ import jakarta.persistence.Table;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -111,6 +112,11 @@ public class RecommendationRequest extends BaseTimeEntity {
     @Column(nullable = false)
     private boolean indoorPreferred;
 
+    // 꼭 포함할 장소가 하루 장소 수 × 일수를 넘어도 모두 넣기. 기본값은 행이 이미 있는 표에 열을 더할 때 필요하다
+    @ColumnDefault("0")
+    @Column(nullable = false)
+    private boolean allowOverPace;
+
     // 저장할 때 기본으로 고를 여행 (FE "+ 일정안 추가 → AI"). FK 없음: 여행이 지워져도 추천 기록은 남는다
     private Long targetTripId;
 
@@ -166,6 +172,7 @@ public class RecommendationRequest extends BaseTimeEntity {
         this.childAgeGroup = conditions.childAgeGroup();
         this.indoorPreferred = conditions.indoor();
         this.targetTripId = conditions.targetTripId();
+        this.allowOverPace = conditions.allowOverPace();
         this.previousRequestId = previousRequestId;
         this.excludedContentIds = joinIds(excludedContentIds);
         this.source = source;
