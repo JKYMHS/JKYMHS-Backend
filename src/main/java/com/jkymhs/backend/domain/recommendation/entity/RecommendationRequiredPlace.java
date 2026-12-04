@@ -16,7 +16,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 /**
- * "꼭 포함할 장소" (최대 5개, 고른 순서대로). content_id는 FK를 걸지 않는다: 콘텐츠는 지우지 않고 삭제 표시만 하지만,
+ * "꼭 포함할 장소" (최대 10개, 고른 순서대로). content_id는 FK를 걸지 않는다: 콘텐츠는 지우지 않고 삭제 표시만 하지만,
  * 추천 기록이 콘텐츠 적재(upsert) 순서에 묶이지 않게 값으로만 둔다.
  */
 @Getter

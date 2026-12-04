@@ -142,7 +142,7 @@ class RecommendationWorkerTest extends RecommendationTestSupport {
     }
 
     @Test
-    @DisplayName("AI가 시간 초과면 다시 부르지 않고 기본 추천 코스로 끝난다 (실제로 기다리지 않는다)")
+    @DisplayName("AI가 시간 초과면 다시 부르지 않고 기본 추천 코스로 끝나고, 기본 코스는 횟수에서 빠진다 (실제로 기다리지 않는다)")
     void timeoutFallback() throws Exception {
         loadSeoulPlaces();
         AtomicInteger calls = new AtomicInteger();
@@ -155,6 +155,9 @@ class RecommendationWorkerTest extends RecommendationTestSupport {
 
         assertThat(calls.get()).isEqualTo(1);
         assertThat(statusOf(requestId)).isEqualTo("FALLBACK");
+        MvcResult quota = mockMvc.perform(auth(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .get("/api/recommendations/quota"), token)).andReturn();
+        assertThat((Integer) read(quota, "$.used")).isZero();
     }
 
     @Test

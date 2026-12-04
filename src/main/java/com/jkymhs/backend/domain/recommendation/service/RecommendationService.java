@@ -56,7 +56,8 @@ import java.util.Optional;
  * → PENDING 행 저장 → 커밋 → 실행기에 작업을 넣고 202. 회원 행을 잠그는 이유: 같은 회원이 동시에 두 번 눌러도 "센 다음 넣기"가
  * 겹치지 않아 10회를 넘기지 않는다. 작업은 커밋 뒤에 넣는다 (커밋 전에 넣으면 작업 스레드가 아직 없는 행을 읽을 수 있다).
  *
- * <b>횟수</b>: 오늘(KST) 만든 요청 중 FAILED가 아닌 것. 기본 코스(FALLBACK)도 결과를 받았으니 센다.
+ * <b>횟수</b>: 오늘(KST) 만든 요청 중 FAILED·FALLBACK이 아닌 것 (PENDING·DONE). 기본 코스(FALLBACK)는 AI 추천을 받지 못한
+ * 것이라 세지 않는다. 작업 중(PENDING)에는 세고, 기본 코스로 끝나면 그만큼 돌려받는다.
  */
 @Slf4j
 @Service
@@ -64,12 +65,15 @@ public class RecommendationService {
 
     static final long POLL_AFTER_MS = 2000;
     static final int MAX_DAYS = 4;
-    static final int MAX_REQUIRED = 5;
+    static final int MAX_REQUIRED = 10;
     static final String NOT_FOUND_MESSAGE = "추천 결과가 만료되었거나 존재하지 않습니다.";
     static final String RETRY_NOT_FOUND_MESSAGE = "이전 추천 결과가 만료되었습니다. 조건을 다시 입력해주세요.";
     static final String CONTENT_NOT_FOUND_MESSAGE = "존재하지 않거나 삭제된 장소입니다.";
     static final String OUT_OF_PERIOD = "OUT_OF_PERIOD";
     static final String OUT_OF_REGION = "OUT_OF_REGION";
+    // 하루 횟수에서 빼는 상태: 실패와 기본 추천 코스
+    private static final List<RecommendationStatus> NOT_COUNTED =
+            List.of(RecommendationStatus.FAILED, RecommendationStatus.FALLBACK);
     private static final DateTimeFormatter RESET_AT_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX");
 
     private final RecommendationRequestRepository requestRepository;
@@ -128,7 +132,7 @@ public class RecommendationService {
     // ---------- 요청 ----------
 
     /**
-     * @throws CustomException 400 SCHEDULE_LIMIT_EXCEEDED(기간·지난 날짜·꼭 포함 6개 이상), 400 INVALID_INPUT(아이 나이, 지역),
+     * @throws CustomException 400 SCHEDULE_LIMIT_EXCEEDED(기간·지난 날짜·꼭 포함 11개 이상), 400 INVALID_INPUT(아이 나이, 지역),
      *                         403/404 targetTripId, 404 꼭 포함 장소, 429 AI_DAILY_LIMIT_EXCEEDED, 503 AI_SERVICE_UNAVAILABLE
      */
     public RecommendationAcceptedResponse create(Long userId, RecommendationCreateRequest body) {
@@ -141,7 +145,7 @@ public class RecommendationService {
         }
         List<Long> requiredIds = body.requiredIdList();
         if (requiredIds.size() > MAX_REQUIRED) {
-            throw new CustomException(ErrorCode.SCHEDULE_LIMIT_EXCEEDED, "꼭 포함할 장소는 최대 5개까지 고를 수 있습니다.",
+            throw new CustomException(ErrorCode.SCHEDULE_LIMIT_EXCEEDED, "꼭 포함할 장소는 최대 " + MAX_REQUIRED + "개까지 고를 수 있습니다.",
                     "꼭 포함 장소 " + requiredIds.size() + "개");
         }
         List<RecommendationAcceptedResponse.Warning> warnings = requiredWarnings(requiredIds, body, districtIds);
@@ -265,7 +269,7 @@ public class RecommendationService {
     }
 
     private long usedToday(Long userId, LocalDate today) {
-        return requestRepository.countByUserIdAndRequestDateAndStatusNot(userId, today, RecommendationStatus.FAILED);
+        return requestRepository.countByUserIdAndRequestDateAndStatusNotIn(userId, today, NOT_COUNTED);
     }
 
     private int left(long used) {

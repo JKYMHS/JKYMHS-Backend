@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -17,8 +18,9 @@ public interface RecommendationRequestRepository extends JpaRepository<Recommend
 
     Optional<RecommendationRequest> findByIdAndUserId(Long id, Long userId);
 
-    // 오늘(KST) 쓴 횟수: FAILED는 빼고 센다 (idx_recommendation_requests_user_id_request_date)
-    long countByUserIdAndRequestDateAndStatusNot(Long userId, LocalDate requestDate, RecommendationStatus status);
+    // 오늘(KST) 쓴 횟수: 주어진 상태(FAILED·FALLBACK)는 빼고 센다 (idx_recommendation_requests_user_id_request_date)
+    long countByUserIdAndRequestDateAndStatusNotIn(Long userId, LocalDate requestDate,
+                                                  Collection<RecommendationStatus> statuses);
 
     // 같은 조건으로 방금 보낸 PENDING 요청 (중복 방지)
     Optional<RecommendationRequest> findFirstByUserIdAndStatusAndConditionsKeyAndRequestedAtAfterOrderByIdDesc(

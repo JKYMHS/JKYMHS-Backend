@@ -41,8 +41,8 @@ class RecommendationQuotaApiTest extends RecommendationTestSupport {
     }
 
     @Test
-    @DisplayName("오늘(KST) FAILED가 아닌 요청만 세고, 자정이 지나면 0부터 다시 센다")
-    void countsTodayExceptFailed() throws Exception {
+    @DisplayName("오늘(KST) FAILED·FALLBACK(기본 추천 코스)이 아닌 요청만 세고, 자정이 지나면 0부터 다시 센다")
+    void countsTodayExceptFailedAndFallback() throws Exception {
         LocalDateTime now = LocalDateTime.now(clock);
         insertRequest(user.getId(), RecommendationStatus.DONE, now);
         insertRequest(user.getId(), RecommendationStatus.FALLBACK, now);
@@ -50,11 +50,12 @@ class RecommendationQuotaApiTest extends RecommendationTestSupport {
         insertRequest(user.getId(), RecommendationStatus.FAILED, now);
         insertRequest(user.getId(), RecommendationStatus.DONE, now.minusDays(1));
 
-        quota().andExpect(jsonPath("$.used").value(3)).andExpect(jsonPath("$.left").value(7));
+        // DONE·PENDING만 센다
+        quota().andExpect(jsonPath("$.used").value(2)).andExpect(jsonPath("$.left").value(8));
 
         // 23:59 KST까지는 같은 날, 00:00이 되면 새 날
         clock.setNow(TODAY.atTime(23, 59));
-        quota().andExpect(jsonPath("$.used").value(3));
+        quota().andExpect(jsonPath("$.used").value(2));
         clock.setNow(TODAY.plusDays(1).atStartOfDay());
         quota().andExpect(jsonPath("$.used").value(0))
                 .andExpect(jsonPath("$.resetAt").value("2026-11-11T00:00:00+09:00"));

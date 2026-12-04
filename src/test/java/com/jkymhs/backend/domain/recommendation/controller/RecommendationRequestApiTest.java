@@ -115,12 +115,23 @@ class RecommendationRequestApiTest extends RecommendationTestSupport {
     }
 
     @Test
-    @DisplayName("꼭 포함할 장소는 5개까지이고, 없는 장소는 404, 기간·지역이 안 맞으면 막지 않고 경고만 준다")
+    @DisplayName("꼭 포함할 장소는 10개까지이고, 없는 장소는 404, 기간·지역이 안 맞으면 막지 않고 경고만 준다")
     void requiredPlaces() throws Exception {
-        request(token, body(TODAY, TODAY, "friends", ", \"requiredContentIds\": [1001, 1002, 1003, 1004, 1005, 1006]"))
+        request(token, body(TODAY, TODAY.plusDays(3), "friends",
+                ", \"requiredContentIds\": [1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010, 1011]"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("SCHEDULE_LIMIT_EXCEEDED"))
-                .andExpect(jsonPath("$.message").value("꼭 포함할 장소는 최대 5개까지 고를 수 있습니다."));
+                .andExpect(jsonPath("$.message").value("꼭 포함할 장소는 최대 10개까지 고를 수 있습니다."));
+        // 같은 id가 겹치면 한 번만 세므로 11개를 보내도 서로 다른 장소가 10개면 받는다
+        MvcResult ten = request(token, body(TODAY, TODAY.plusDays(3), "friends",
+                ", \"requiredContentIds\": [1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010, 1001]"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.warnings", hasSize(0)))
+                .andReturn();
+        assertThat(jdbcTemplate.queryForList(
+                "SELECT content_id FROM recommendation_required_places WHERE request_id = ? ORDER BY sort_order",
+                Long.class, longAt(ten, "$.requestId")))
+                .containsExactly(1001L, 1002L, 1003L, 1004L, 1005L, 1006L, 1007L, 1008L, 1009L, 1010L);
         request(token, body(TODAY, TODAY, "friends", ", \"requiredContentIds\": [999999]"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"))
@@ -148,17 +159,20 @@ class RecommendationRequestApiTest extends RecommendationTestSupport {
             assertThat(required).containsExactlyInAnyOrder(4001, 4002);
         }
         assertThat(jdbcTemplate.queryForList(
-                "SELECT content_id FROM recommendation_required_places ORDER BY sort_order", Long.class))
+                "SELECT content_id FROM recommendation_required_places WHERE request_id = ? ORDER BY sort_order",
+                Long.class, longAt(accepted, "$.requestId")))
                 .containsExactly(4001L, 4002L);
     }
 
     @Test
-    @DisplayName("오늘 10회를 쓰면 429이고, 실패한 요청은 세지 않는다")
+    @DisplayName("오늘 10회를 쓰면 429이고, 실패한 요청과 기본 추천 코스(FALLBACK)는 세지 않는다")
     void dailyLimit() throws Exception {
         for (int i = 0; i < 9; i++) {
             insertRequest(user.getId(), RecommendationStatus.DONE, LocalDateTime.now(clock));
         }
         insertRequest(user.getId(), RecommendationStatus.FAILED, LocalDateTime.now(clock));
+        insertRequest(user.getId(), RecommendationStatus.FALLBACK, LocalDateTime.now(clock));
+        insertRequest(user.getId(), RecommendationStatus.FALLBACK, LocalDateTime.now(clock));
         request(token, body()).andExpect(status().isAccepted()).andExpect(jsonPath("$.left").value(0));
 
         request(token, body(TODAY, TODAY, "couple", ""))
