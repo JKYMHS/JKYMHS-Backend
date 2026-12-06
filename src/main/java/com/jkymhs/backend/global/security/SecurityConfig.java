@@ -5,6 +5,7 @@ import com.jkymhs.backend.global.security.jwt.JwtAuthenticationEntryPoint;
 import com.jkymhs.backend.global.security.jwt.JwtAuthenticationFilter;
 import com.jkymhs.backend.global.security.jwt.JwtProperties;
 import com.jkymhs.backend.global.security.jwt.JwtProvider;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -25,6 +26,7 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
 import java.time.Duration;
 import java.util.List;
 
+@Slf4j
 @Configuration
 @EnableConfigurationProperties({JwtProperties.class, AuthCookieProperties.class, CorsProperties.class})
 public class SecurityConfig {
@@ -66,6 +68,10 @@ public class SecurityConfig {
 
     @Bean
     public UrlBasedCorsConfigurationSource corsConfigurationSource(CorsProperties corsProperties) {
+        if (corsProperties.allowedOrigins().isEmpty()) {
+            // 서버는 뜨지만 브라우저의 모든 요청이 403이 된다 (curl·Postman은 CORS를 거치지 않아 통과해서 원인을 찾기 어렵다)
+            log.warn("cors.allowed-origins(CORS_ALLOWED_ORIGINS)가 비어 있어 모든 브라우저 요청이 403이 됩니다. FE 주소를 설정하세요.");
+        }
         CorsConfiguration configuration = new CorsConfiguration();
         configuration.setAllowedOrigins(corsProperties.allowedOrigins());
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
