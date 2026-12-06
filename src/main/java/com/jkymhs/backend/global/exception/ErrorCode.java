@@ -52,6 +52,7 @@ public enum ErrorCode {
 
     PLAN_EXCEEDS_TRIP_PERIOD(HttpStatus.UNPROCESSABLE_CONTENT, "일정안 기간이 여행 기간보다 깁니다."),
     SCHEDULE_ALREADY_ENDED(HttpStatus.UNPROCESSABLE_CONTENT, "지난 일정에는 장소를 추가할 수 없습니다."),
+    PACE_CAPACITY_EXCEEDED(HttpStatus.UNPROCESSABLE_CONTENT, "꼭 포함할 장소가 여행 기간에 넣을 수 있는 수보다 많습니다."),
 
     LOGIN_LOCKED(HttpStatus.LOCKED, "로그인 시도가 많아 10분간 잠겼습니다."),
 

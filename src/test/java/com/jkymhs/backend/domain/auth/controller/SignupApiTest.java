@@ -99,8 +99,9 @@ class SignupApiTest extends IntegrationTestSupport {
         }
         assertThat(consents.get(ConsentType.EMAIL_NOTIFICATION).isAgreed()).isFalse();
         assertThat(consents.get(ConsentType.EMAIL_NOTIFICATION).getAgreedAt()).isNull();
-        // 위치 정보 동의는 가입 화면에서 받지 않아서 미동의로 저장된다
+        // CONSENTS에 location이 없다 (location을 모르는 기존 FE 요청). 400 없이 미동의로 저장된다
         assertThat(consents.get(ConsentType.LOCATION).isAgreed()).isFalse();
+        assertThat(consents.get(ConsentType.LOCATION).getAgreedAt()).isNull();
         assertThat(consents.values()).allSatisfy(consent -> assertThat(consent.getUpdatedAt()).isNotNull());
 
         assertThat(refreshTokenRepository.count()).isEqualTo(1);
@@ -165,6 +166,38 @@ class SignupApiTest extends IntegrationTestSupport {
                 {"age14": true, "terms": true, "privacy": true, "behaviorData": true}""")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("선택 약관 동의 여부를 입력해주세요."));
+    }
+
+    @ParameterizedTest(name = "location = {0}")
+    @ValueSource(booleans = {true, false})
+    @DisplayName("위치 정보 동의(location)를 보내면 그 값대로 저장한다")
+    void locationConsent(boolean location) throws Exception {
+        String verificationToken = verificationTokenService.issue(VerificationPurpose.SIGNUP, EMAIL);
+        String consents = CONSENTS.replace("}", ", \"location\": " + location + "}");
+
+        signup(EMAIL, verificationToken, PASSWORD, consents)
+                .andExpect(status().isCreated());
+
+        UserConsent consent = userConsentRepository.findAll().stream()
+                .filter(c -> c.getConsentType() == ConsentType.LOCATION)
+                .findFirst().orElseThrow();
+        assertThat(consent.isAgreed()).isEqualTo(location);
+        assertThat(consent.getAgreedAt() != null).isEqualTo(location);
+    }
+
+    @Test
+    @DisplayName("location이 null이어도 400 없이 미동의로 저장한다")
+    void locationConsentNull() throws Exception {
+        String verificationToken = verificationTokenService.issue(VerificationPurpose.SIGNUP, EMAIL);
+        String consents = CONSENTS.replace("}", ", \"location\": null}");
+
+        signup(EMAIL, verificationToken, PASSWORD, consents)
+                .andExpect(status().isCreated());
+
+        assertThat(userConsentRepository.findAll())
+                .filteredOn(c -> c.getConsentType() == ConsentType.LOCATION)
+                .singleElement()
+                .satisfies(c -> assertThat(c.isAgreed()).isFalse());
     }
 
     @ParameterizedTest(name = "{0}")
