@@ -74,6 +74,8 @@ tour-api:
   sync:
     cron: "0 0 4 * * *"
     intro-per-run: ${TOUR_SYNC_INTRO_PER_RUN:300}
+    # 한 번 실행할 때 소개글·홈페이지(detailCommon2)를 새로 받을 콘텐츠 수. 운영 정보 다음에 받는다 (AI 장소 설명용)
+    common-per-run: ${TOUR_SYNC_COMMON_PER_RUN:500}
   import:
     csv-dir: ${TOUR_IMPORT_CSV_DIR:}
 

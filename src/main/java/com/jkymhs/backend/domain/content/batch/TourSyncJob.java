@@ -97,14 +97,15 @@ public class TourSyncJob {
             boolean completed = syncChanges(since, today, progress);
             if (completed) {
                 cursorService.set(TourSyncCursorName.MODIFIED_SINCE, today.toString());
-                completed = backfillIntro(progress);
+                completed = backfillIntro(progress) && backfillOverview(progress);
             }
             purgeCandidateCache();
             BatchJobStatus status = completed && progress.failed == 0 ? BatchJobStatus.SUCCESS : BatchJobStatus.PARTIAL;
             String note = completed ? null : "TourAPI 일일 호출 한도 초과로 중단 (다음 실행에서 이어감)";
             batchJobLogService.finish(jobLog, status, progress.processed(), progress.failed, progress.apiCalls, note);
-            log.info("TourAPI sync {}: upserted={} deleted={} skipped={} intro={} failed={} calls={}", status,
-                    progress.upserted, progress.deleted, progress.skipped, progress.intro, progress.failed, progress.apiCalls);
+            log.info("TourAPI sync {}: upserted={} deleted={} skipped={} intro={} overview={} failed={} calls={}", status,
+                    progress.upserted, progress.deleted, progress.skipped, progress.intro, progress.overview, progress.failed,
+                    progress.apiCalls);
             return progress.toResult(status);
         } catch (RuntimeException e) {
             log.error("TourAPI sync failed", e);
@@ -230,6 +231,37 @@ public class TourSyncJob {
         }
     }
 
+    private boolean backfillOverview(Progress progress) {
+        LocalDateTime before = LocalDateTime.now(clock).minus(INTRO_REFRESH_AFTER);
+        List<Long> targets = contentService.findOverviewTargets(properties.sync().commonPerRun(), before);
+        Long lastId = null;
+        try {
+            for (Long contentId : targets) {
+                try {
+                    Map<String, String> item = tourApiClient.detailCommon(contentId);
+                    progress.apiCalls++;
+                    contentService.applyOverview(contentId, item);
+                    progress.overview++;
+                    lastId = contentId;
+                } catch (TourApiQuotaExceededException e) {
+                    throw e;
+                } catch (TourApiException e) {
+                    progress.apiCalls++;
+                    progress.failed++;
+                    log.warn("detailCommon2 failed for {}: {}", contentId, e.getMessage());
+                }
+            }
+            return true;
+        } catch (TourApiQuotaExceededException e) {
+            log.warn("TourAPI quota exceeded during overview backfill: {}", e.getMessage());
+            return false;
+        } finally {
+            if (lastId != null) {
+                cursorService.set(TourSyncCursorName.OVERVIEW_LAST_ID, lastId.toString());
+            }
+        }
+    }
+
     private void purgeCandidateCache() {
         ScanOptions options = ScanOptions.scanOptions().match(ContentRedisKeys.candidatesPattern()).count(PURGE_BATCH).build();
         try (Cursor<String> cursor = redisTemplate.scan(options)) {
@@ -258,11 +290,12 @@ public class TourSyncJob {
         private int deleted;
         private int skipped;
         private int intro;
+        private int overview;
         private int failed;
         private int apiCalls;
 
         int processed() {
-            return upserted + deleted + intro;
+            return upserted + deleted + intro + overview;
         }
 
         TourSyncResult toResult(BatchJobStatus status) {

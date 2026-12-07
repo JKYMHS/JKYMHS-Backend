@@ -80,9 +80,24 @@ public class ContentService {
             """;
 
     private static final String UPSERT_COMMON_DETAIL_SQL = """
-            INSERT INTO content_details (content_id, overview, homepage, fetched_at)
+            INSERT INTO content_details (content_id, overview, homepage, fetched_at, overview_fetched_at)
+            VALUES (?, ?, ?, ?, ?) AS new
+            ON DUPLICATE KEY UPDATE overview = new.overview, homepage = new.homepage, fetched_at = new.fetched_at,
+                overview_fetched_at = new.overview_fetched_at
+            """;
+
+    // 동기화 배치는 소개글만 받는다. fetched_at(상세 전체 갱신 시각)은 그대로 둬서 상세 화면이 사진 등을 계속 받게 한다
+    private static final String UPSERT_OVERVIEW_SQL = """
+            INSERT INTO content_details (content_id, overview, homepage, overview_fetched_at)
             VALUES (?, ?, ?, ?) AS new
-            ON DUPLICATE KEY UPDATE overview = new.overview, homepage = new.homepage, fetched_at = new.fetched_at
+            ON DUPLICATE KEY UPDATE overview = new.overview, homepage = new.homepage,
+                overview_fetched_at = new.overview_fetched_at
+            """;
+
+    // 항목이 없다는 응답이면 저장된 값은 두고 받은 시각만 남긴다
+    private static final String MARK_OVERVIEW_FETCHED_SQL = """
+            INSERT INTO content_details (content_id, overview_fetched_at) VALUES (?, ?) AS new
+            ON DUPLICATE KEY UPDATE overview_fetched_at = new.overview_fetched_at
             """;
 
     private final ContentRepository contentRepository;
@@ -149,6 +164,21 @@ public class ContentService {
                         PageRequest.of(0, limit)).stream()
                 .map(c -> new IntroTarget(c.getId(), c.getTourContentTypeId()))
                 .toList();
+    }
+
+    public List<Long> findOverviewTargets(int limit, LocalDateTime before) {
+        if (limit <= 0) {
+            return List.of();
+        }
+        return jdbcTemplate.queryForList("""
+                        SELECT c.id FROM contents c
+                        LEFT JOIN content_details d ON d.content_id = c.id
+                        WHERE c.is_deleted = 0
+                          AND (COALESCE(d.overview_fetched_at, d.fetched_at) IS NULL
+                               OR COALESCE(d.overview_fetched_at, d.fetched_at) < ?)
+                        ORDER BY COALESCE(d.overview_fetched_at, d.fetched_at), c.id
+                        LIMIT ?
+                        """, Long.class, before, limit);
     }
 
     public Map<Long, EventPeriod> findFestivalPeriods(Collection<Long> ids) {
@@ -270,13 +300,24 @@ public class ContentService {
     }
 
     @Transactional
+    public void applyOverview(Long id, Map<String, String> common) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (common == null) {
+            jdbcTemplate.update(MARK_OVERVIEW_FETCHED_SQL, id, now);
+            return;
+        }
+        jdbcTemplate.update(UPSERT_OVERVIEW_SQL, id, blankToNull(common.get("overview")),
+                cut(blankToNull(common.get("homepage")), 500), now);
+    }
+
+    @Transactional
     public void applyDetail(Long id, TourDetail detail) {
         if (findTypes(List.of(id)).isEmpty()) {
             throw new CustomException(ErrorCode.RESOURCE_NOT_FOUND, NOT_FOUND_MESSAGE, "존재하지 않는 콘텐츠: " + id);
         }
         LocalDateTime now = LocalDateTime.now(clock);
         jdbcTemplate.update(UPSERT_COMMON_DETAIL_SQL, id, blankToNull(detail.overview()),
-                cut(blankToNull(detail.homepage()), 500), now);
+                cut(blankToNull(detail.homepage()), 500), now, now);
         if (detail.intro() != null) {
             applyIntro(id, detail.intro());
         }

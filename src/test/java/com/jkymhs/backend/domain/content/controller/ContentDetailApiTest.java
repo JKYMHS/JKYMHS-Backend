@@ -89,7 +89,7 @@ class ContentDetailApiTest extends ClockTestSupport {
         RestClient.Builder builder = RestClient.builder();
         tourApi = MockRestServiceServer.bindTo(builder).build();
         TourApiProperties properties = new TourApiProperties(BASE_URL, "test-key", 1000, Duration.ofSeconds(1),
-                Duration.ZERO, new TourApiProperties.Sync("0 0 4 * * *", 0));
+                Duration.ZERO, new TourApiProperties.Sync("0 0 4 * * *", 0, 0));
         ContentDetailService target = AopTestUtils.getUltimateTargetObject(contentDetailService);
         originalClient = ReflectionTestUtils.getField(target, "tourApiClient");
         ReflectionTestUtils.setField(target, "tourApiClient", new TourApiClient(builder, properties, redisTemplate, clock));

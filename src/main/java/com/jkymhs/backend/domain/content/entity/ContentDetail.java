@@ -51,4 +51,8 @@ public class ContentDetail {
 
     @Column(name = "fetched_at")
     private LocalDateTime fetchedAt;
+
+    // 동기화 배치는 이 값만 고친다. fetched_at을 채우면 상세 화면이 사진·반려동물 정보를 7일 동안 받지 않는다
+    @Column(name = "overview_fetched_at")
+    private LocalDateTime overviewFetchedAt;
 }
