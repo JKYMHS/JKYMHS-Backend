@@ -46,7 +46,7 @@ class TourApiClientTest extends IntegrationTestSupport {
         RestClient.Builder builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
         TourApiProperties properties = new TourApiProperties(BASE_URL, serviceKey, dailyLimit, Duration.ofSeconds(10),
-                Duration.ZERO, new TourApiProperties.Sync("0 0 4 * * *", 300));
+                Duration.ZERO, new TourApiProperties.Sync("0 0 4 * * *", 300, 500));
         return new TourApiClient(builder, properties, redisTemplate, clock);
     }
 

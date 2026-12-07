@@ -27,7 +27,8 @@ public record TourApiProperties(
 
     public record Sync(
             @DefaultValue("0 0 4 * * *") String cron,
-            @DefaultValue("300") @Min(0) int introPerRun
+            @DefaultValue("300") @Min(0) int introPerRun,
+            @DefaultValue("500") @Min(0) int commonPerRun
     ) {
     }
 }

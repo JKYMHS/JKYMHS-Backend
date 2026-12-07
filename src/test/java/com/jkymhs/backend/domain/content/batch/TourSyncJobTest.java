@@ -8,7 +8,9 @@ import com.jkymhs.backend.domain.content.client.TourApiResponses;
 import com.jkymhs.backend.domain.content.entity.BatchJobLog;
 import com.jkymhs.backend.domain.content.entity.BatchJobName;
 import com.jkymhs.backend.domain.content.entity.BatchJobStatus;
+import com.jkymhs.backend.domain.content.entity.ContentDetail;
 import com.jkymhs.backend.domain.content.entity.TourSyncCursorName;
+import com.jkymhs.backend.domain.content.repository.ContentDetailRepository;
 import com.jkymhs.backend.domain.content.service.BatchJobLogService;
 import com.jkymhs.backend.domain.content.service.ContentService;
 import com.jkymhs.backend.domain.content.service.ContentSnapshot;
@@ -75,6 +77,9 @@ class TourSyncJobTest extends ClockTestSupport {
 
     @Autowired
     private BatchJobLogService batchJobLogService;
+
+    @Autowired
+    private ContentDetailRepository contentDetailRepository;
 
     private MockRestServiceServer tourApi;
     private MockRestServiceServer webhook;
@@ -177,6 +182,87 @@ class TourSyncJobTest extends ClockTestSupport {
     }
 
     @Test
+    @DisplayName("소개글이 없는 콘텐츠는 detailCommon2로 소개글·홈페이지를 채우고, 빈 소개글·항목 없음도 받은 것으로 남긴다")
+    void overviewBackfill() {
+        seedExisting();
+        TourSyncJob job = job(0, 10);
+        expectFestivalSearch(page());
+        for (int typeId : TourSyncJob.TOUR_TYPE_IDS) {
+            expectSyncList(typeId, page());
+        }
+        expectCommon("100", page(item("contentid", "100", "overview", "조선 왕조의 법궁", "homepage", "https://royal.test")));
+        expectCommon("200", page(item("contentid", "200", "overview", " ", "homepage", "")));
+        expectCommon("300", page());
+
+        TourSyncResult result = job.run();
+
+        tourApi.verify();
+        assertThat(result.status()).isEqualTo(BatchJobStatus.SUCCESS);
+        assertThat(result.apiCalls()).isEqualTo(9);
+        ContentDetail gyeongbok = contentDetailRepository.findById(100L).orElseThrow();
+        assertThat(gyeongbok.getOverview()).isEqualTo("조선 왕조의 법궁");
+        assertThat(gyeongbok.getHomepage()).isEqualTo("https://royal.test");
+        assertThat(gyeongbok.getOverviewFetchedAt()).isEqualTo(LocalDateTime.of(TODAY, LocalTime.of(10, 0)));
+        // 상세 화면이 사진 등을 계속 받도록 상세 갱신 시각은 그대로 둔다
+        assertThat(gyeongbok.getFetchedAt()).isNull();
+        assertThat(contentDetailRepository.findById(200L).orElseThrow().getOverview()).isNull();
+        assertThat(contentDetailRepository.findById(300L).orElseThrow().getOverviewFetchedAt()).isNotNull();
+        // 빈 소개글·항목 없음도 받은 시각이 남아서 다음 실행이 다시 부르지 않는다
+        assertThat(contentService.findOverviewTargets(10, LocalDateTime.of(TODAY, LocalTime.MIN))).isEmpty();
+        assertThat(cursorService.get(TourSyncCursorName.OVERVIEW_LAST_ID)).contains("300");
+        assertThat(latestLog().getProcessedCount()).isEqualTo(3);
+        // 기준 시각이 지나면 다시 대상이 된다
+        assertThat(contentService.findOverviewTargets(10, LocalDateTime.of(TODAY.plusDays(1), LocalTime.MIN)))
+                .containsExactly(100L, 200L, 300L);
+    }
+
+    @Test
+    @DisplayName("소개글은 한 번 실행에 common-per-run건까지만 오래된 순으로 받는다")
+    void overviewBackfillRespectsLimit() {
+        seedExisting();
+        TourSyncJob job = job(0, 2);
+        expectFestivalSearch(page());
+        for (int typeId : TourSyncJob.TOUR_TYPE_IDS) {
+            expectSyncList(typeId, page());
+        }
+        expectCommon("100", page(item("contentid", "100", "overview", "경복궁 소개")));
+        expectCommon("200", page(item("contentid", "200", "overview", "덕수궁 소개")));
+
+        TourSyncResult result = job.run();
+
+        tourApi.verify();
+        assertThat(result.status()).isEqualTo(BatchJobStatus.SUCCESS);
+        assertThat(result.apiCalls()).isEqualTo(8);
+        assertThat(contentDetailRepository.findById(200L).orElseThrow().getOverview()).isEqualTo("덕수궁 소개");
+        assertThat(contentDetailRepository.findById(300L)).isEmpty();
+        assertThat(contentService.findOverviewTargets(10, LocalDateTime.of(TODAY, LocalTime.MIN))).containsExactly(300L);
+    }
+
+    @Test
+    @DisplayName("소개글을 받다가 호출 한도 초과가 오면 PARTIAL로 끝나고 받은 데까지만 저장한다")
+    void quotaExceededDuringOverview() {
+        seedExisting();
+        TourSyncJob job = job(0, 10);
+        expectFestivalSearch(page());
+        for (int typeId : TourSyncJob.TOUR_TYPE_IDS) {
+            expectSyncList(typeId, page());
+        }
+        expectCommon("100", page(item("contentid", "100", "overview", "경복궁 소개")));
+        tourApi.expect(requestTo(startsWith(BASE_URL + "/detailCommon2?")))
+                .andExpect(queryParam("contentId", "200"))
+                .andRespond(withSuccess(TourApiResponses.QUOTA_XML, MediaType.TEXT_XML));
+
+        TourSyncResult result = job.run();
+
+        tourApi.verify();
+        assertThat(result.status()).isEqualTo(BatchJobStatus.PARTIAL);
+        assertThat(contentDetailRepository.findById(100L).orElseThrow().getOverview()).isEqualTo("경복궁 소개");
+        assertThat(cursorService.get(TourSyncCursorName.MODIFIED_SINCE)).contains("2026-11-09");
+        assertThat(cursorService.get(TourSyncCursorName.OVERVIEW_LAST_ID)).contains("100");
+        assertThat(latestLog().getErrorMessage()).contains("한도 초과");
+    }
+
+    @Test
     @DisplayName("재시도 후에도 5xx면 FAILED로 기록하고 웹훅으로 알림을 보내며 기준일은 그대로다")
     void failureSendsAlert() {
         seedExisting();
@@ -221,12 +307,16 @@ class TourSyncJobTest extends ClockTestSupport {
     }
 
     private TourSyncJob job(int introPerRun) {
+        return job(introPerRun, 0);
+    }
+
+    private TourSyncJob job(int introPerRun, int commonPerRun) {
         RestClient.Builder tourBuilder = RestClient.builder();
         tourApi = MockRestServiceServer.bindTo(tourBuilder).ignoreExpectOrder(true).build();
         RestClient.Builder webhookBuilder = RestClient.builder();
         webhook = MockRestServiceServer.bindTo(webhookBuilder).build();
         TourApiProperties properties = new TourApiProperties(BASE_URL, "test-key", 1000, Duration.ofSeconds(10),
-                Duration.ZERO, new TourApiProperties.Sync("0 0 4 * * *", introPerRun));
+                Duration.ZERO, new TourApiProperties.Sync("0 0 4 * * *", introPerRun, commonPerRun));
         TourApiClient client = new TourApiClient(tourBuilder, properties, redisTemplate, clock);
         BatchAlertNotifier notifier = new BatchAlertNotifier(webhookBuilder, new BatchProperties(true, WEBHOOK_URL));
         return new TourSyncJob(client, properties, contentService, cursorService, batchJobLogService, notifier,
@@ -251,6 +341,12 @@ class TourSyncJobTest extends ClockTestSupport {
         tourApi.expect(requestTo(startsWith(BASE_URL + "/detailIntro2?")))
                 .andExpect(queryParam("contentId", contentId))
                 .andExpect(queryParam("contentTypeId", contentTypeId))
+                .andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
+    }
+
+    private void expectCommon(String contentId, String body) {
+        tourApi.expect(requestTo(startsWith(BASE_URL + "/detailCommon2?")))
+                .andExpect(queryParam("contentId", contentId))
                 .andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
     }
 
