@@ -1,5 +1,7 @@
 package com.jkymhs.backend.domain.behavior;
 
+import com.jkymhs.backend.domain.behavior.entity.BehaviorEvent;
+import com.jkymhs.backend.domain.behavior.repository.BehaviorEventRepository;
 import com.jkymhs.backend.domain.behavior.service.BehaviorRecorder;
 import com.jkymhs.backend.domain.content.entity.ContentType;
 import com.jkymhs.backend.domain.user.entity.User;
@@ -15,6 +17,7 @@ import org.springframework.context.ApplicationEventPublisher;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.TimeZone;
 
 import static com.jkymhs.backend.domain.content.ContentFixtures.attraction;
 import static com.jkymhs.backend.domain.content.ContentFixtures.content;
@@ -37,6 +40,9 @@ class ScheduleSaveBatchRecordTest extends BehaviorTestSupport {
 
     @Autowired
     private BehaviorRecorder behaviorRecorder;
+
+    @Autowired
+    private BehaviorEventRepository behaviorEventRepository;
 
     @BeforeEach
     void setUp() {
@@ -101,6 +107,30 @@ class ScheduleSaveBatchRecordTest extends BehaviorTestSupport {
 
         assertThat(behaviorEvents(batch)).isEqualTo(behaviorEvents(perPlace));
         assertThat(profiles(batch)).isEqualTo(profiles(perPlace)).allMatch(row -> row.startsWith("common\t"));
+    }
+
+    @Test
+    @DisplayName("JVM 기본 시간대가 KST가 아니어도 묶음 기록과 장소별(JPA) 기록이 같은 시각을 저장·조회한다")
+    void sameTimestampWhenDefaultTimeZoneIsNotKst() {
+        User perPlace = saveUser(true);
+        User batch = saveUser(true);
+        TimeZone original = TimeZone.getDefault();
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+        try {
+            for (Long contentId : PLACES) {
+                behaviorRecorder.record(new BehaviorSignalEvent(perPlace.getId(), contentId,
+                        BehaviorSignalType.SCHEDULE_SAVE, "kids", TRIP_ID, NOW));
+            }
+            eventPublisher.publishEvent(new ScheduleSaveSignalEvent(batch.getId(), PLACES, "kids", TRIP_ID, NOW));
+
+            assertThat(saveLogs(batch)).hasSize(PLACES.size()).isEqualTo(saveLogs(perPlace));
+            assertThat(behaviorEvents(batch)).hasSize(PLACES.size()).isEqualTo(behaviorEvents(perPlace));
+            assertThat(behaviorEventRepository.findAllByUserIdAndOccurredAtGreaterThanEqual(batch.getId(), NOW))
+                    .hasSize(PLACES.size()).extracting(BehaviorEvent::getOccurredAt).containsOnly(NOW);
+            assertThat(profiles(batch)).isNotEmpty().isEqualTo(profiles(perPlace));
+        } finally {
+            TimeZone.setDefault(original);
+        }
     }
 
     /** 기존 행동: 다른 동행·지난 시각·창 밖(181일 전) 포함 */

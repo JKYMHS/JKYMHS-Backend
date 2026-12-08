@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -73,10 +74,13 @@ public class BehaviorRecorder {
         }
         LocalDateTime occurredAt = (event.occurredAt() != null ? event.occurredAt() : LocalDateTime.now(clock))
                 .truncatedTo(ChronoUnit.MICROS);
+        // LocalDateTime을 그대로 넘기면 드라이버가 시간대 변환 없이 저장한다. JPA(Hibernate)처럼 Timestamp로 넘겨
+        // JVM 기본 시간대가 KST가 아니어도 record()로 저장한 행과 같은 값이 되게 한다
+        Timestamp occurredAtTs = Timestamp.valueOf(occurredAt);
 
         List<Object> logArgs = new ArrayList<>();
         for (Long contentId : contentIds) {
-            Collections.addAll(logArgs, event.userId(), contentId, occurredAt);
+            Collections.addAll(logArgs, event.userId(), contentId, occurredAtTs);
         }
         jdbcTemplate.update("INSERT INTO content_save_logs (user_id, content_id, created_at) VALUES "
                 + rows("(?, ?, ?)", contentIds.size()), logArgs.toArray());
@@ -90,7 +94,7 @@ public class BehaviorRecorder {
         for (Long contentId : contentIds) {
             ContentSnapshot content = contents.get(contentId);
             Collections.addAll(eventArgs, event.userId(), contentId, content == null ? null : content.lcls2(),
-                    type.name(), type.getWeight(), event.companion(), event.tripId(), occurredAt);
+                    type.name(), type.getWeight(), event.companion(), event.tripId(), occurredAtTs);
         }
         jdbcTemplate.update("INSERT INTO behavior_events (user_id, content_id, lcls2, event_type, weight, companion, "
                 + "trip_id, occurred_at) VALUES " + rows("(?, ?, ?, ?, ?, ?, ?, ?)", contentIds.size()),
