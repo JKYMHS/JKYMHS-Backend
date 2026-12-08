@@ -12,6 +12,10 @@ import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.time.LocalDate;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -54,6 +58,31 @@ class VisitCheckMailJobTest extends TripApiTestSupport {
 
         assertThat(job.run()).isEqualTo(new VisitCheckMailResult(0, 0));
         verify(mailSender, times(1)).send(any(SimpleMailMessage.class));
+    }
+
+    @Test
+    @DisplayName("배치 두 개가 동시에 돌아도 여행 하나에 메일은 한 번만 간다 (조건부 UPDATE로 선점)")
+    void concurrentRunsSendOnce() throws Exception {
+        for (int i = 0; i < 5; i++) {
+            endedTripOf("agreed" + i + "@example.com", ConsentType.BEHAVIOR_DATA, ConsentType.EMAIL_NOTIFICATION);
+        }
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            CountDownLatch go = new CountDownLatch(1);
+            Future<VisitCheckMailResult> first = pool.submit(() -> {
+                go.await();
+                return job.run();
+            });
+            Future<VisitCheckMailResult> second = pool.submit(() -> {
+                go.await();
+                return job.run();
+            });
+            go.countDown();
+            assertThat(first.get().sent() + second.get().sent()).isEqualTo(5);
+        } finally {
+            pool.shutdownNow();
+        }
+        verify(mailSender, times(5)).send(any(SimpleMailMessage.class));
     }
 
     @Test

@@ -15,7 +15,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -80,6 +82,14 @@ public class UserConsentService {
     public boolean isAgreed(Long userId, ConsentType type) {
         UserConsent consent = findByType(userId).get(type);
         return consent != null && consent.isAgreed();
+    }
+
+    /** 주어진 회원 중 types에 모두 동의한 회원 id (쿼리 한 번) */
+    public Set<Long> findUserIdsAgreedToAll(Collection<Long> userIds, Set<ConsentType> types) {
+        if (userIds.isEmpty() || types.isEmpty()) {
+            return Set.of();
+        }
+        return new HashSet<>(userConsentRepository.findUserIdsAgreedToAll(userIds, types, types.size()));
     }
 
     @Transactional

@@ -27,9 +27,11 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -71,10 +73,22 @@ public class VisitCheckService {
                 .orElse(null));
     }
 
-    boolean isEligible(Trip trip, LocalDate today) {
-        return trip.isEnded(today) && trip.getConfirmedPlanId() != null && !trip.isVisitCheckClosed()
-                && (trip.getVisitCheckNextAt() == null || !trip.getVisitCheckNextAt().isAfter(today))
-                && planItemRepository.countByPlanId(trip.getConfirmedPlanId()) > 0;
+    /** 방문 확인을 물을 수 있는 여행만 남긴다. 확정안 장소 수는 한 번에 센다 */
+    List<Trip> filterEligible(List<Trip> trips, LocalDate today) {
+        List<Trip> open = trips.stream()
+                .filter(trip -> trip.isEnded(today) && trip.getConfirmedPlanId() != null && !trip.isVisitCheckClosed()
+                        && (trip.getVisitCheckNextAt() == null || !trip.getVisitCheckNextAt().isAfter(today)))
+                .toList();
+        if (open.isEmpty()) {
+            return open;
+        }
+        Set<Long> plansWithItems = new HashSet<>();
+        for (Object[] row : planItemRepository.countByPlanIds(open.stream().map(Trip::getConfirmedPlanId).toList())) {
+            if (((Number) row[1]).longValue() > 0) {
+                plansWithItems.add((Long) row[0]);
+            }
+        }
+        return open.stream().filter(trip -> plansWithItems.contains(trip.getConfirmedPlanId())).toList();
     }
 
     @Transactional
