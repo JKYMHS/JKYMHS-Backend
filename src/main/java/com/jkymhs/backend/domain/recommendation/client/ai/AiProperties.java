@@ -15,7 +15,10 @@ public record AiProperties(
         String provider,
         String baseUrl,
         String apiKey,
-        @DefaultValue("20s") @NotNull Duration timeout
+        // 응답 대기 상한. 실제로는 추천 마감까지 남은 시간이 더 짧으면 그만큼만 기다린다
+        @DefaultValue("20s") @NotNull Duration timeout,
+        // 연결이 안 되면 빨리 포기하고 기본 코스로 넘어가도록 응답 대기보다 훨씬 짧게 둔다
+        @DefaultValue("3s") @NotNull Duration connectTimeout
 ) {
     public static final String MOCK = "mock";
     public static final String HTTP = "http";

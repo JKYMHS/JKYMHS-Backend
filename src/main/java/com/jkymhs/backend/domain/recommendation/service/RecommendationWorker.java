@@ -31,6 +31,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
@@ -48,6 +49,8 @@ public class RecommendationWorker {
     static final int COURSES = 3;
     static final int MIN_CANDIDATES_PER_DAY = 2;
     private static final int TOP_PROFILE_CATEGORIES = 5;
+    // AI를 한 번 부르려면 마감까지 최소 이만큼은 남아 있어야 한다 (첫 요청·재요청 모두)
+    static final Duration MIN_AI_TIME = Duration.ofSeconds(2);
 
     private final RecommendationRequestRepository requestRepository;
     private final RecommendationRequestRegionRepository regionRepository;
@@ -66,12 +69,14 @@ public class RecommendationWorker {
     private final Clock clock;
 
     public void run(Long requestId) {
-        Instant deadline = clock.instant().plus(properties.deadline());
         try {
             RecommendationRequest request = requestRepository.findById(requestId).orElse(null);
             if (request == null || request.getStatus() != RecommendationStatus.PENDING) {
                 return;
             }
+            // 마감은 실행 시작이 아니라 접수 시각 기준이다 (실행기 큐에서 기다린 시간도 약속한 시간 안에 든다)
+            Instant deadline = request.getRequestedAt().atZone(clock.getZone()).toInstant()
+                    .plus(properties.deadline());
             process(request, deadline);
         } catch (RuntimeException e) {
             log.error("추천 작업 실패: requestId={}", requestId, e);
@@ -111,13 +116,13 @@ public class RecommendationWorker {
         AiCourseRequest aiRequest = aiRequest(request, preference, candidates, context);
 
         resultStore.saveProgress(id, RecommendationStep.COMPOSE, candidates.size(), 0);
-        AiCourseResponse response = compose(aiRequest);
+        AiCourseResponse response = compose(aiRequest, deadline);
         resultStore.saveProgress(id, RecommendationStep.HOURS, candidates.size(), 0);
         if (response != null) {
             List<String> violations = courseValidator.validate(response, context);
             if (!violations.isEmpty()) {
                 log.info("AI 코스 규칙 위반 {}건, 다시 요청: requestId={}", violations.size(), id);
-                response = clock.instant().isBefore(deadline) ? compose(aiRequest.withViolations(violations)) : null;
+                response = compose(aiRequest.withViolations(violations), deadline);
                 if (response != null && !courseValidator.validate(response, context).isEmpty()) {
                     response = null;
                 }
@@ -149,9 +154,16 @@ public class RecommendationWorker {
         requestRepository.finish(id, fallback ? RecommendationStatus.FALLBACK : RecommendationStatus.DONE, null);
     }
 
-    private AiCourseResponse compose(AiCourseRequest aiRequest) {
+    // 마감까지 남은 시간을 AI 응답 대기 시간으로 쓴다. 너무 적게 남았으면 부르지 않고 기본 코스로 넘긴다
+    private AiCourseResponse compose(AiCourseRequest aiRequest, Instant deadline) {
+        Duration left = Duration.between(clock.instant(), deadline);
+        if (left.compareTo(MIN_AI_TIME) < 0) {
+            log.info("마감까지 {}ms 남아 AI를 부르지 않음 (기본 코스로 대신함): requestId={}", left.toMillis(),
+                    aiRequest.requestId());
+            return null;
+        }
         try {
-            return aiCourseClient.compose(aiRequest);
+            return aiCourseClient.compose(aiRequest, left);
         } catch (AiCourseException e) {
             log.warn("AI 코스 생성 실패 (기본 코스로 대신함): {}", e.getMessage());
             return null;

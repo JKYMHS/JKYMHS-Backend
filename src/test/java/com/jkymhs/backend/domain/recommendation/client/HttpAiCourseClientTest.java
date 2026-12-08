@@ -1,5 +1,8 @@
 package com.jkymhs.backend.domain.recommendation.client;
 
+import com.jkymhs.backend.bench.StubHttpServer;
+import com.jkymhs.backend.domain.recommendation.client.ai.AiClientConfig;
+import com.jkymhs.backend.domain.recommendation.client.ai.AiCourseClient;
 import com.jkymhs.backend.domain.recommendation.client.ai.AiCourseException;
 import com.jkymhs.backend.domain.recommendation.client.ai.AiCourseRequest;
 import com.jkymhs.backend.domain.recommendation.client.ai.AiCourseResponse;
@@ -46,7 +49,23 @@ class HttpAiCourseClientTest {
     void setUp() {
         RestClient.Builder builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
-        client = new HttpAiCourseClient(builder, new AiProperties("http", BASE_URL, "ai-key", Duration.ofSeconds(20)));
+        client = new HttpAiCourseClient(builder,
+                new AiProperties("http", BASE_URL, "ai-key", Duration.ofSeconds(20), Duration.ofSeconds(3)));
+    }
+
+    @Test
+    @DisplayName("호출마다 준 대기 시간이 설정값(20초)보다 짧으면 그 시간 안에 AiTimeoutException으로 끝난다")
+    void perCallTimeout() throws Exception {
+        try (StubHttpServer stub = new StubHttpServer().delay(Duration.ofSeconds(5))) {
+            AiCourseClient http = new AiClientConfig().httpAiCourseClient(
+                    new AiProperties("http", stub.baseUrl(), null, Duration.ofSeconds(20), Duration.ofSeconds(3)));
+
+            long started = System.nanoTime();
+            assertThatThrownBy(() -> http.compose(request(), Duration.ofMillis(300)))
+                    .isInstanceOf(AiTimeoutException.class);
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(3));
+            assertThat(stub.calls()).isEqualTo(1);
+        }
     }
 
     @Test
@@ -101,10 +120,10 @@ class HttpAiCourseClientTest {
     @Test
     @DisplayName("provider=http인데 주소가 없으면 설정 단계에서 실패한다")
     void httpRequiresBaseUrl() {
-        assertThatThrownBy(() -> new AiProperties("http", " ", null, Duration.ofSeconds(20)))
+        assertThatThrownBy(() -> new AiProperties("http", " ", null, Duration.ofSeconds(20), Duration.ofSeconds(3)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("ai.base-url");
-        assertThat(new AiProperties("mock", null, null, Duration.ofSeconds(20)).hasApiKey()).isFalse();
+        assertThat(new AiProperties("mock", null, null, Duration.ofSeconds(20), Duration.ofSeconds(3)).hasApiKey()).isFalse();
     }
 
     private static AiCourseRequest request() {

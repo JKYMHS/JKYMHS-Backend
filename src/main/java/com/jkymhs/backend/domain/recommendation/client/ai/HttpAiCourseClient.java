@@ -3,31 +3,57 @@ package com.jkymhs.backend.domain.recommendation.client.ai;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
 import java.net.SocketTimeoutException;
+import java.net.http.HttpClient;
 import java.net.http.HttpTimeoutException;
+import java.time.Duration;
 
 @Slf4j
 public class HttpAiCourseClient implements AiCourseClient {
     static final String PATH = "/v1/courses";
 
     private final RestClient restClient;
+    private final Duration maxTimeout;
+    // 호출마다 응답 대기 시간을 줄일 때 같은 연결 풀을 쓰려고 둔다. 없으면(테스트) 기본 대기 시간으로만 부른다
+    private final HttpClient httpClient;
 
     public HttpAiCourseClient(RestClient.Builder builder, AiProperties properties) {
+        this(builder, properties, null);
+    }
+
+    public HttpAiCourseClient(RestClient.Builder builder, AiProperties properties, HttpClient httpClient) {
         RestClient.Builder configured = builder.baseUrl(properties.baseUrl());
         if (properties.hasApiKey()) {
             configured.defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + properties.apiKey());
         }
         this.restClient = configured.build();
+        this.maxTimeout = properties.timeout();
+        this.httpClient = httpClient;
     }
 
     @Override
     public AiCourseResponse compose(AiCourseRequest request) {
+        return call(restClient, request);
+    }
+
+    @Override
+    public AiCourseResponse compose(AiCourseRequest request, Duration timeout) {
+        if (httpClient == null || timeout.compareTo(maxTimeout) >= 0) {
+            return call(restClient, request);
+        }
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+        requestFactory.setReadTimeout(timeout);
+        return call(restClient.mutate().requestFactory(requestFactory).build(), request);
+    }
+
+    private static AiCourseResponse call(RestClient client, AiCourseRequest request) {
         try {
-            AiCourseResponse response = restClient.post()
+            AiCourseResponse response = client.post()
                     .uri(PATH)
                     .contentType(MediaType.APPLICATION_JSON)
                     .accept(MediaType.APPLICATION_JSON)

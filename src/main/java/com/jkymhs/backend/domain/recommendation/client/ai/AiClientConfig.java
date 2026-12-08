@@ -19,9 +19,9 @@ public class AiClientConfig {
     @Bean
     @ConditionalOnProperty(name = "ai.provider", havingValue = AiProperties.HTTP)
     public AiCourseClient httpAiCourseClient(AiProperties properties) {
-        HttpClient httpClient = HttpClient.newBuilder().connectTimeout(properties.timeout()).build();
+        HttpClient httpClient = HttpClient.newBuilder().connectTimeout(properties.connectTimeout()).build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(properties.timeout());
-        return new HttpAiCourseClient(RestClient.builder().requestFactory(requestFactory), properties);
+        return new HttpAiCourseClient(RestClient.builder().requestFactory(requestFactory), properties, httpClient);
     }
 }

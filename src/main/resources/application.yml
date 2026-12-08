@@ -163,7 +163,9 @@ ai:
   provider: ${AI_PROVIDER:mock}
   base-url: ${AI_BASE_URL:}
   api-key: ${AI_API_KEY:}
+  # 응답 대기 상한. 추천 마감(접수 + recommendation.deadline)까지 남은 시간이 더 짧으면 그만큼만 기다린다
   timeout: 20s
+  connect-timeout: 3s
 
 google-calendar:
   client-id: ${GOOGLE_CLIENT_ID:}
