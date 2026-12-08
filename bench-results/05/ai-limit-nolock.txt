@@ -1,0 +1,7 @@
+# 05-B AI 일일 한도 10회, 동시 요청 20개, 회차 5
+round=0 http={202=10, 503=10} accepted=10 overLimit=0 dbRows={DONE=10} timeMs=788
+round=1 http={202=14, 429=6} accepted=14 overLimit=4 dbRows={DONE=14} timeMs=388
+round=2 http={202=11, 429=9} accepted=11 overLimit=1 dbRows={DONE=11} timeMs=312
+round=3 http={202=19, 429=1} accepted=19 overLimit=9 dbRows={DONE=19} timeMs=457
+round=4 http={202=11, 429=9} accepted=11 overLimit=1 dbRows={DONE=11} timeMs=302
+total overLimit=15 (5 rounds)
