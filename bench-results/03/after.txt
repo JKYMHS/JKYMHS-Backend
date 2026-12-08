@@ -1,0 +1,6 @@
+# 개선 후 측정 (트랜잭션 밖 경로 계산 + TransactionTemplate)
+# 조건: 경로 API 지연 4s, Hikari max=10 connection-timeout=3s, 읽기 스레드 4개(GET /api/contents?tab=place 반복), 저장 1건당 외부 구간 2개(ODsay+카카오 각 1회)
+N	saveOk	saveFail	saveP50ms	saveMaxMs	maxActive	maxPending	hikariTimeouts	readCount	readFail	readP95ms	readMaxMs	maxConnHoldMs	externalCalls
+1	1	0	4149	4149	1	0	0	0	0	-	-	91	4
+10	10	0	4218	4248	10	4	0	1437	0	23	87	136	40
+20	20	0	4350	8213	10	10	0	4662	0	13	169	166	80
