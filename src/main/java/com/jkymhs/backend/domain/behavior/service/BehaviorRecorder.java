@@ -10,7 +10,9 @@ import com.jkymhs.backend.domain.user.entity.ConsentType;
 import com.jkymhs.backend.domain.user.service.UserConsentService;
 import com.jkymhs.backend.global.event.BehaviorSignalEvent;
 import com.jkymhs.backend.global.event.BehaviorSignalType;
+import com.jkymhs.backend.global.event.ScheduleSaveSignalEvent;
 import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,7 +20,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -29,6 +34,7 @@ public class BehaviorRecorder {
     private final PreferenceProfileService preferenceProfileService;
     private final UserConsentService userConsentService;
     private final ContentService contentService;
+    private final JdbcTemplate jdbcTemplate;
     private final Clock clock;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -52,5 +58,51 @@ public class BehaviorRecorder {
         if (event.companion() != null) {
             preferenceProfileService.recompute(event.userId(), event.companion());
         }
+    }
+
+    /**
+     * 한 번의 일정 저장에서 담은 장소들을 한꺼번에 기록한다. 장소마다 {@link #record}를 부른 것과 결과가 같다:
+     * 저장 로그는 동의와 상관없이 남기고, 동의했으면 행동을 남긴 뒤 공통·동행 프로필을 다시 계산한다.
+     * 다만 저장 로그·행동은 여러 행 INSERT 한 번씩, 동의·콘텐츠 조회와 프로필 재계산은 장소 수와 상관없이 한 번씩 한다.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordScheduleSave(ScheduleSaveSignalEvent event) {
+        List<Long> contentIds = event.contentIds();
+        if (contentIds.isEmpty()) {
+            return;
+        }
+        LocalDateTime occurredAt = (event.occurredAt() != null ? event.occurredAt() : LocalDateTime.now(clock))
+                .truncatedTo(ChronoUnit.MICROS);
+
+        List<Object> logArgs = new ArrayList<>();
+        for (Long contentId : contentIds) {
+            Collections.addAll(logArgs, event.userId(), contentId, occurredAt);
+        }
+        jdbcTemplate.update("INSERT INTO content_save_logs (user_id, content_id, created_at) VALUES "
+                + rows("(?, ?, ?)", contentIds.size()), logArgs.toArray());
+
+        if (!userConsentService.isAgreed(event.userId(), ConsentType.BEHAVIOR_DATA)) {
+            return;
+        }
+        Map<Long, ContentSnapshot> contents = contentService.findSnapshots(contentIds);
+        BehaviorSignalType type = BehaviorSignalType.SCHEDULE_SAVE;
+        List<Object> eventArgs = new ArrayList<>();
+        for (Long contentId : contentIds) {
+            ContentSnapshot content = contents.get(contentId);
+            Collections.addAll(eventArgs, event.userId(), contentId, content == null ? null : content.lcls2(),
+                    type.name(), type.getWeight(), event.companion(), event.tripId(), occurredAt);
+        }
+        jdbcTemplate.update("INSERT INTO behavior_events (user_id, content_id, lcls2, event_type, weight, companion, "
+                + "trip_id, occurred_at) VALUES " + rows("(?, ?, ?, ?, ?, ?, ?, ?)", contentIds.size()),
+                eventArgs.toArray());
+
+        preferenceProfileService.recompute(event.userId(), PreferenceProfileService.COMMON);
+        if (event.companion() != null) {
+            preferenceProfileService.recompute(event.userId(), event.companion());
+        }
+    }
+
+    private static String rows(String row, int count) {
+        return String.join(", ", Collections.nCopies(count, row));
     }
 }

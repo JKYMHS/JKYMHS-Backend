@@ -5,7 +5,7 @@ import com.jkymhs.backend.domain.route.service.RouteResult;
 import com.jkymhs.backend.domain.trip.TripApiTestSupport;
 import com.jkymhs.backend.domain.trip.entity.PlanSource;
 import com.jkymhs.backend.domain.trip.event.ConfirmedPlanSwitchedEvent;
-import com.jkymhs.backend.global.event.BehaviorSignalEvent;
+import com.jkymhs.backend.global.event.ScheduleSaveSignalEvent;
 import com.jkymhs.backend.global.exception.CustomException;
 import com.jkymhs.backend.global.exception.ErrorCode;
 import com.jkymhs.backend.global.model.Companion;
@@ -55,7 +55,8 @@ class TripServiceContractTest extends TripApiTestSupport {
                 .andExpect(jsonPath("$.days[0].items[0].startTime").value("10:00"))
                 .andExpect(jsonPath("$.days[0].items[1].move.mode").value("taxi"))
                 .andExpect(jsonPath("$.days[0].items[1].move.altMinutes").value(25));
-        assertThat(eventsOf(BehaviorSignalEvent.class)).hasSize(2);
+        assertThat(eventsOf(ScheduleSaveSignalEvent.class)).singleElement()
+                .satisfies(e -> assertThat(e.contentIds()).containsExactlyInAnyOrder(101L, 102L));
         assertThat(tripService.getOwnedTrip(user.getId(), ids.tripId()))
                 .isEqualTo(new TripRef(ids.tripId(), LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 2), 2));
     }

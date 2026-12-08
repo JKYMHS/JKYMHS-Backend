@@ -5,6 +5,7 @@ import com.jkymhs.backend.domain.trip.event.ConfirmedPlanSwitchedEvent;
 import com.jkymhs.backend.domain.user.entity.User;
 import com.jkymhs.backend.global.event.BehaviorSignalEvent;
 import com.jkymhs.backend.global.event.BehaviorSignalType;
+import com.jkymhs.backend.global.event.ScheduleSaveSignalEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -74,8 +75,8 @@ class RecommendationSaveApiTest extends RecommendationTestSupport {
         assertThat(items.stream().filter(i -> ((Number) i.get("day_number")).intValue() == 2).findFirst().orElseThrow()
                 .get("transport_mode")).isNull();
         assertThat(items.getFirst().get("ai_reason")).isEqualTo("궁 · 인기 장소");
-        assertThat(eventsOf(BehaviorSignalEvent.class)).filteredOn(e -> e.type() == BehaviorSignalType.SCHEDULE_SAVE)
-                .hasSize(coursePlaces.size());
+        assertThat(eventsOf(ScheduleSaveSignalEvent.class)).singleElement()
+                .satisfies(e -> assertThat(e.contentIds()).hasSize(coursePlaces.size()));
     }
 
     @Test

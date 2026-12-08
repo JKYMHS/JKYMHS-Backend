@@ -2,7 +2,7 @@ package com.jkymhs.backend.domain.trip.controller;
 
 import com.jkymhs.backend.domain.trip.TripApiTestSupport;
 import com.jkymhs.backend.domain.trip.event.ConfirmedPlanChangedEvent;
-import com.jkymhs.backend.global.event.BehaviorSignalEvent;
+import com.jkymhs.backend.global.event.ScheduleSaveSignalEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -51,7 +51,8 @@ class ItemAddApiTest extends TripApiTestSupport {
                 .andExpect(jsonPath("$.version").value(2))
                 .andExpect(jsonPath("$.days[0].items[1].move.mode").value("taxi"))
                 .andExpect(jsonPath("$.days[0].items[1].move.isEstimated").value(true));
-        assertThat(eventsOf(BehaviorSignalEvent.class)).hasSize(2);
+        assertThat(eventsOf(ScheduleSaveSignalEvent.class)).extracting(ScheduleSaveSignalEvent::contentIds)
+                .containsExactly(List.of(101L), List.of(102L));
         assertThat(eventsOf(ConfirmedPlanChangedEvent.class)).hasSize(2);
     }
 
