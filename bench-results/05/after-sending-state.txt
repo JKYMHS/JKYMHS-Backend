@@ -1,0 +1,12 @@
+# 05-A 방문 확인 메일: 대상 여행 100건, SMTP 목 5ms/건, 회차 5
+single round=0 sent=100 failed=0 mails=100 sql=207 sqlPerTrip=2.07 timeMs=2909
+single round=1 sent=100 failed=0 mails=100 sql=207 sqlPerTrip=2.07 timeMs=2869
+single round=2 sent=100 failed=0 mails=100 sql=207 sqlPerTrip=2.07 timeMs=2790
+single round=3 sent=100 failed=0 mails=100 sql=207 sqlPerTrip=2.07 timeMs=2874
+single round=4 sent=100 failed=0 mails=100 sql=207 sqlPerTrip=2.07 timeMs=2812
+concurrent2 round=0 jobSent=100 mails=100 distinctTrips=100 duplicateMails=0 tripsMailedTwice=0 sql=314 timeMs=1829
+concurrent2 round=1 jobSent=100 mails=100 distinctTrips=100 duplicateMails=0 tripsMailedTwice=0 sql=314 timeMs=1848
+concurrent2 round=2 jobSent=100 mails=100 distinctTrips=100 duplicateMails=0 tripsMailedTwice=0 sql=314 timeMs=1974
+concurrent2 round=3 jobSent=100 mails=100 distinctTrips=100 duplicateMails=0 tripsMailedTwice=0 sql=314 timeMs=1860
+concurrent2 round=4 jobSent=100 mails=100 distinctTrips=100 duplicateMails=0 tripsMailedTwice=0 sql=314 timeMs=1782
+concurrent2 median timeMs=1848 (min 1782, max 1974)
