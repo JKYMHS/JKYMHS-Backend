@@ -56,7 +56,7 @@ class ReadApiBench extends TripApiTestSupport {
     private static final int WARMUP = 5;
     private static final int RUNS = 30;
     private static final String IGNORE_ALL = "IGNORE INDEX (idx_contents_type_sido_dates, idx_contents_type_region, "
-            + "idx_contents_type_popularity, idx_contents_type_name, idx_contents_type_lat_lng, idx_contents_lcls3)";
+            + "idx_contents_type_popularity_desc, idx_contents_type_name, idx_contents_type_lat_lng, idx_contents_lcls3)";
 
     @Autowired
     private TourCsvImporter importer;

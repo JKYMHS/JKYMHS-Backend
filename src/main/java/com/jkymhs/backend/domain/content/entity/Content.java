@@ -31,7 +31,8 @@ import java.time.LocalTime;
         @Index(name = "idx_contents_type_sido_dates",
                 columnList = "content_type, is_deleted, sido_region_id, event_end_date, event_start_date, id"),
         @Index(name = "idx_contents_type_region", columnList = "content_type, is_deleted, region_id"),
-        @Index(name = "idx_contents_type_popularity", columnList = "content_type, is_deleted, popularity_score, name, id"),
+        @Index(name = "idx_contents_type_popularity_desc",
+                columnList = "content_type, is_deleted, popularity_score desc, name, id"),
         @Index(name = "idx_contents_type_name", columnList = "content_type, is_deleted, name, id"),
         @Index(name = "idx_contents_type_lat_lng", columnList = "content_type, latitude, longitude"),
         @Index(name = "idx_contents_lcls3", columnList = "lcls3")
