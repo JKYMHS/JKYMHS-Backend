@@ -271,32 +271,64 @@ public class ContentService {
 
     @Transactional
     public boolean applyIntro(Long contentId, TourIntro intro) {
-        ContentType type = findTypes(List.of(contentId)).get(contentId);
-        if (type == null || intro == null) {
-            return false;
-        }
+        return applyIntros(List.of(new IntroUpdate(contentId, intro))) == 1;
+    }
+
+    /**
+     * 소개 정보를 한 트랜잭션에서 묶어 반영한다. 대상 종류는 IN으로 한 번에 읽고, 쓰기는 batch로 보낸다.
+     * 없는 콘텐츠·소개 정보가 없는 항목은 건너뛰고, 반영한 건수를 돌려준다. 같은 id가 여러 번 오면 나중 값이 남는다.
+     */
+    @Transactional
+    public int applyIntros(List<IntroUpdate> updates) {
+        Map<Long, ContentType> types = findTypes(updates.stream().map(IntroUpdate::contentId)
+                .filter(Objects::nonNull).toList());
         LocalDateTime now = LocalDateTime.now(clock);
-        if (type == ContentType.FESTIVAL) {
-            String playTime = firstText(intro.playTime(), intro.useTime());
-            OperatingHours hours = OperatingHoursParser.parse(playTime);
-            LocalTime start = hours.open() != null ? hours.open() : OperatingHoursParser.firstTime(intro.eventStartTime());
-            jdbcTemplate.update(FESTIVAL_INTRO_SQL, cut(playTime, 500), start, hours.close(),
-                    cut(blankToNull(intro.eventPlace()), 255), now, now, contentId);
-        } else {
-            OperatingHours hours = OperatingHoursParser.parse(intro.useTime());
-            jdbcTemplate.update(PLACE_INTRO_SQL, cut(blankToNull(intro.useTime()), 500), hours.open(), hours.close(),
-                    hours.lastEntry(), cut(blankToNull(intro.restDate()), 500),
-                    RestDays.toColumn(RestDayParser.parse(intro.restDate())), now, now, contentId);
+        List<Object[]> festivalRows = new ArrayList<>();
+        List<Object[]> placeRows = new ArrayList<>();
+        List<Object[]> detailRows = new ArrayList<>();
+        int applied = 0;
+        for (IntroUpdate update : updates) {
+            Long contentId = update.contentId();
+            TourIntro intro = update.intro();
+            ContentType type = types.get(contentId);
+            if (type == null || intro == null) {
+                continue;
+            }
+            if (type == ContentType.FESTIVAL) {
+                String playTime = firstText(intro.playTime(), intro.useTime());
+                OperatingHours hours = OperatingHoursParser.parse(playTime);
+                LocalTime start = hours.open() != null ? hours.open() : OperatingHoursParser.firstTime(intro.eventStartTime());
+                festivalRows.add(new Object[]{cut(playTime, 500), start, hours.close(),
+                        cut(blankToNull(intro.eventPlace()), 255), now, now, contentId});
+            } else {
+                OperatingHours hours = OperatingHoursParser.parse(intro.useTime());
+                placeRows.add(new Object[]{cut(blankToNull(intro.useTime()), 500), hours.open(), hours.close(),
+                        hours.lastEntry(), cut(blankToNull(intro.restDate()), 500),
+                        RestDays.toColumn(RestDayParser.parse(intro.restDate())), now, now, contentId});
+            }
+            String fee = cut(blankToNull(intro.fee()), 500);
+            String contact = cut(blankToNull(intro.contact()), 100);
+            String host = cut(blankToNull(intro.host()), 255);
+            String ageLimit = cut(blankToNull(intro.ageLimit()), 100);
+            String program = blankToNull(intro.program());
+            if (fee != null || contact != null || host != null || ageLimit != null || program != null) {
+                detailRows.add(new Object[]{contentId, fee, contact, host, ageLimit, program});
+            }
+            applied++;
         }
-        String fee = cut(blankToNull(intro.fee()), 500);
-        String contact = cut(blankToNull(intro.contact()), 100);
-        String host = cut(blankToNull(intro.host()), 255);
-        String ageLimit = cut(blankToNull(intro.ageLimit()), 100);
-        String program = blankToNull(intro.program());
-        if (fee != null || contact != null || host != null || ageLimit != null || program != null) {
-            jdbcTemplate.update(UPSERT_INTRO_DETAIL_SQL, contentId, fee, contact, host, ageLimit, program);
+        for (List<Object[]> chunk : chunks(festivalRows)) {
+            jdbcTemplate.batchUpdate(FESTIVAL_INTRO_SQL, chunk);
         }
-        return true;
+        for (List<Object[]> chunk : chunks(placeRows)) {
+            jdbcTemplate.batchUpdate(PLACE_INTRO_SQL, chunk);
+        }
+        for (List<Object[]> chunk : chunks(detailRows)) {
+            jdbcTemplate.batchUpdate(UPSERT_INTRO_DETAIL_SQL, chunk);
+        }
+        return applied;
+    }
+
+    public record IntroUpdate(Long contentId, TourIntro intro) {
     }
 
     @Transactional

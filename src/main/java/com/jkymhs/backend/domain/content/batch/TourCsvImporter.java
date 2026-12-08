@@ -12,6 +12,7 @@ import com.jkymhs.backend.domain.content.service.BatchJobLogService;
 import com.jkymhs.backend.domain.content.service.ClassificationSource;
 import com.jkymhs.backend.domain.content.service.ContentLoadContext;
 import com.jkymhs.backend.domain.content.service.ContentService;
+import com.jkymhs.backend.domain.content.service.ContentService.IntroUpdate;
 import com.jkymhs.backend.domain.content.service.ContentSource;
 import com.jkymhs.backend.domain.content.service.TourClassificationService;
 import com.jkymhs.backend.domain.content.service.TourIntro;
@@ -48,7 +49,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 @Slf4j
 @Component
@@ -210,25 +210,25 @@ public class TourCsvImporter implements ApplicationRunner {
             return new int[]{0, 0};
         }
         List<CSVRecord> records = readCsv(file);
-        List<Long> ids = records.stream().map(r -> parseLong(value(r, "content_id"))).filter(Objects::nonNull).toList();
-        Map<Long, ContentType> types = contentService.findTypes(ids);
-        int applied = 0;
+        List<IntroUpdate> updates = new ArrayList<>();
         int skipped = 0;
         for (CSVRecord record : records) {
             Long id = parseLong(value(record, "content_id"));
-            if (id == null || !types.containsKey(id)) {
+            if (id == null) {
                 skipped++;
                 continue;
             }
             TourIntro intro = new TourIntro(value(record, "operating_hours"), value(record, "rest_date"), null,
                     value(record, "event_start_time"), value(record, "event_place"), value(record, "fee"),
                     value(record, "age_limit"), value(record, "host"), value(record, "contact"), null);
-            if (contentService.applyIntro(id, intro)) {
-                applied++;
-            } else {
-                skipped++;
-            }
+            updates.add(new IntroUpdate(id, intro));
         }
+        // 청크마다 대상 종류를 한 번에 읽고 batch로 쓴 뒤 한 번 커밋한다. 없는 콘텐츠는 건너뛴 건수로 센다
+        int applied = 0;
+        for (int i = 0; i < updates.size(); i += CONTENT_CHUNK) {
+            applied += contentService.applyIntros(updates.subList(i, Math.min(i + CONTENT_CHUNK, updates.size())));
+        }
+        skipped += updates.size() - applied;
         return new int[]{applied, skipped};
     }
 
