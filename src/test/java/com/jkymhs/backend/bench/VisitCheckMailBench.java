@@ -144,7 +144,7 @@ class VisitCheckMailBench extends TripApiTestSupport {
     }
 
     private void reset() {
-        jdbcTemplate.update("UPDATE trips SET visit_email_sent_at = NULL");
+        jdbcTemplate.update("UPDATE trips SET visit_email_sent_at = NULL, visit_email_claimed_at = NULL");
         jdbcTemplate.update("DELETE FROM batch_job_logs");
         sentTo.clear();
     }

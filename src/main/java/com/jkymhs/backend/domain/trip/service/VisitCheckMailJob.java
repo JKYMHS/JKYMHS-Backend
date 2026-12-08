@@ -70,15 +70,17 @@ public class VisitCheckMailJob {
                 }
                 try {
                     mailSender.send(email, trip);
-                    sent++;
                 } catch (MailException e) {
                     log.warn("방문 확인 메일 발송 실패 tripId={}: {}", trip.getId(), e.getMessage());
                     release(trip.getId(), claimedAt);
                     failed++;
+                    continue;
                 } catch (RuntimeException e) {
                     release(trip.getId(), claimedAt);
                     throw e;
                 }
+                markSent(trip.getId(), claimedAt);
+                sent++;
             }
             batchJobLogService.finish(jobLog, failed == 0 ? BatchJobStatus.SUCCESS : BatchJobStatus.PARTIAL,
                     sent, failed, 0, null);
@@ -91,8 +93,20 @@ public class VisitCheckMailJob {
     }
 
     private boolean claim(Long tripId, LocalDateTime claimedAt) {
-        Integer updated = transactionTemplate.execute(status -> tripRepository.claimVisitEmail(tripId, claimedAt));
+        LocalDateTime staleBefore = claimedAt.minus(properties.mailClaimTimeout());
+        Integer updated = transactionTemplate.execute(
+                status -> tripRepository.claimVisitEmail(tripId, claimedAt, staleBefore));
         return updated != null && updated == 1;
+    }
+
+    private void markSent(Long tripId, LocalDateTime claimedAt) {
+        LocalDateTime sentAt = LocalDateTime.now(clock).truncatedTo(ChronoUnit.SECONDS);
+        Integer updated = transactionTemplate.execute(
+                status -> tripRepository.markVisitEmailSent(tripId, claimedAt, sentAt));
+        if (updated == null || updated != 1) {
+            // 발송이 제한 시간보다 오래 걸려 다른 실행이 선점을 다시 가져간 경우. 메일이 한 번 더 갈 수 있다
+            log.warn("방문 확인 메일은 보냈지만 선점이 넘어가 보낸 시각을 남기지 못함 tripId={}", tripId);
+        }
     }
 
     private void release(Long tripId, LocalDateTime claimedAt) {

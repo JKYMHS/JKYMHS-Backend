@@ -139,6 +139,7 @@ visit-check:
   mail-cron: "0 0 10 * * *"
   dismiss-days: 3
   mail-lookback-days: 7
+  mail-claim-timeout: 30m
 
 app:
   frontend-base-url: ${FRONTEND_BASE_URL:http://localhost:3000}
