@@ -2,6 +2,7 @@ package com.jkymhs.backend.domain.trip.service;
 
 import com.jkymhs.backend.domain.trip.TripApiTestSupport;
 import com.jkymhs.backend.domain.user.entity.ConsentType;
+import com.jkymhs.backend.support.MutableClock;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -11,7 +12,13 @@ import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
+import java.sql.Timestamp;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -57,6 +64,31 @@ class VisitCheckMailJobTest extends TripApiTestSupport {
     }
 
     @Test
+    @DisplayName("배치 두 개가 동시에 돌아도 여행 하나에 메일은 한 번만 간다 (조건부 UPDATE로 선점)")
+    void concurrentRunsSendOnce() throws Exception {
+        for (int i = 0; i < 5; i++) {
+            endedTripOf("agreed" + i + "@example.com", ConsentType.BEHAVIOR_DATA, ConsentType.EMAIL_NOTIFICATION);
+        }
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            CountDownLatch go = new CountDownLatch(1);
+            Future<VisitCheckMailResult> first = pool.submit(() -> {
+                go.await();
+                return job.run();
+            });
+            Future<VisitCheckMailResult> second = pool.submit(() -> {
+                go.await();
+                return job.run();
+            });
+            go.countDown();
+            assertThat(first.get().sent() + second.get().sent()).isEqualTo(5);
+        } finally {
+            pool.shutdownNow();
+        }
+        verify(mailSender, times(5)).send(any(SimpleMailMessage.class));
+    }
+
+    @Test
     @DisplayName("SMTP가 실패하면 PARTIAL로 남기고 보냄 표시를 하지 않아서 다음 실행에서 다시 보낸다")
     void mailFailure() throws Exception {
         long tripId = endedTripOf("agreed@example.com", ConsentType.BEHAVIOR_DATA, ConsentType.EMAIL_NOTIFICATION);
@@ -65,7 +97,76 @@ class VisitCheckMailJobTest extends TripApiTestSupport {
         assertThat(job.run()).isEqualTo(new VisitCheckMailResult(0, 1));
         assertThat(jdbcTemplate.queryForObject("SELECT visit_email_sent_at FROM trips WHERE id = ?", Object.class, tripId))
                 .isNull();
+        assertThat(jdbcTemplate.queryForObject("SELECT visit_email_claimed_at FROM trips WHERE id = ?", Object.class, tripId))
+                .isNull();
         assertThat(jdbcTemplate.queryForObject("SELECT status FROM batch_job_logs", String.class)).isEqualTo("PARTIAL");
+    }
+
+    @Test
+    @DisplayName("보내고 나면 발송 중 표시를 지우고 보낸 시각을 남긴다")
+    void markSentClearsClaim() throws Exception {
+        long tripId = endedTripOf("agreed@example.com", ConsentType.BEHAVIOR_DATA, ConsentType.EMAIL_NOTIFICATION);
+
+        assertThat(job.run()).isEqualTo(new VisitCheckMailResult(1, 0));
+
+        assertThat(jdbcTemplate.queryForObject("SELECT visit_email_claimed_at FROM trips WHERE id = ?", Object.class, tripId))
+                .isNull();
+        assertThat(jdbcTemplate.queryForObject("SELECT visit_email_sent_at FROM trips WHERE id = ?", Timestamp.class, tripId))
+                .isEqualTo(Timestamp.valueOf(MutableClock.DEFAULT_NOW));
+    }
+
+    @Test
+    @DisplayName("다른 실행이 방금 발송 중으로 표시한 여행은 건너뛴다")
+    void skipFreshClaim() throws Exception {
+        long tripId = endedTripOf("agreed@example.com", ConsentType.BEHAVIOR_DATA, ConsentType.EMAIL_NOTIFICATION);
+        claimedAt(tripId, MutableClock.DEFAULT_NOW.minusMinutes(5));
+
+        assertThat(job.run()).isEqualTo(new VisitCheckMailResult(0, 0));
+        verify(mailSender, times(0)).send(any(SimpleMailMessage.class));
+        assertThat(jdbcTemplate.queryForObject("SELECT visit_email_claimed_at FROM trips WHERE id = ?", Timestamp.class, tripId))
+                .isEqualTo(Timestamp.valueOf(MutableClock.DEFAULT_NOW.minusMinutes(5)));
+    }
+
+    @Test
+    @DisplayName("발송 중 표시가 정확히 30분이면 아직 건너뛴다 (30분을 넘어야 다시 보낸다)")
+    void claimTimeoutBoundary() throws Exception {
+        long tripId = endedTripOf("agreed@example.com", ConsentType.BEHAVIOR_DATA, ConsentType.EMAIL_NOTIFICATION);
+        claimedAt(tripId, MutableClock.DEFAULT_NOW.minusMinutes(30));
+
+        assertThat(job.run()).isEqualTo(new VisitCheckMailResult(0, 0));
+        verify(mailSender, times(0)).send(any(SimpleMailMessage.class));
+    }
+
+    @Test
+    @DisplayName("발송 도중 멈춘 여행은 7일 조회 범위를 지나도 다음 실행에서 다시 보낸다")
+    void resendStaleClaimOutsideLookback() throws Exception {
+        load(place(101L, "경복궁", 37.5796, 126.9770));
+        String token = token(saveUser("agreed@example.com", ConsentType.BEHAVIOR_DATA, ConsentType.EMAIL_NOTIFICATION));
+        long[] old = createTrip(token, "오래된 여행", LocalDate.of(2026, 10, 20), LocalDate.of(2026, 10, 21));
+        savePlan(token, old[0], old[1], 0, items(item(null, 101L, 1, 1))).andExpect(status().isOk());
+        claimedAt(old[0], MutableClock.DEFAULT_NOW.minusDays(1));
+
+        assertThat(job.run()).isEqualTo(new VisitCheckMailResult(1, 0));
+        verify(mailSender, times(1)).send(any(SimpleMailMessage.class));
+    }
+
+    @Test
+    @DisplayName("발송 중 표시가 30분 넘게 남아 있으면 발송 도중 멈춘 것으로 보고 다시 보낸다")
+    void resendStaleClaim() throws Exception {
+        long tripId = endedTripOf("agreed@example.com", ConsentType.BEHAVIOR_DATA, ConsentType.EMAIL_NOTIFICATION);
+        claimedAt(tripId, MutableClock.DEFAULT_NOW.minusMinutes(31));
+
+        assertThat(job.run()).isEqualTo(new VisitCheckMailResult(1, 0));
+        verify(mailSender, times(1)).send(any(SimpleMailMessage.class));
+        assertThat(jdbcTemplate.queryForObject("SELECT visit_email_claimed_at FROM trips WHERE id = ?", Object.class, tripId))
+                .isNull();
+        assertThat(jdbcTemplate.queryForObject("SELECT visit_email_sent_at IS NOT NULL FROM trips WHERE id = ?",
+                Boolean.class, tripId)).isTrue();
+    }
+
+    private void claimedAt(long tripId, LocalDateTime at) {
+        // Hibernate와 같은 방식(Timestamp)으로 넣어야 JVM 시간대가 달라도 같은 값이 된다
+        jdbcTemplate.update("UPDATE trips SET visit_email_claimed_at = ? WHERE id = ?", Timestamp.valueOf(at), tripId);
     }
 
     @Test

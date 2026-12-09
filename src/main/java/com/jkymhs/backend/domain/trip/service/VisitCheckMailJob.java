@@ -19,12 +19,19 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class VisitCheckMailJob {
+    private static final Set<ConsentType> MAIL_CONSENTS =
+            EnumSet.of(ConsentType.BEHAVIOR_DATA, ConsentType.EMAIL_NOTIFICATION);
+
     private final TripRepository tripRepository;
     private final VisitCheckService visitCheckService;
     private final UserConsentService userConsentService;
@@ -46,20 +53,34 @@ public class VisitCheckMailJob {
         int failed = 0;
         try {
             LocalDate today = LocalDate.now(clock);
-            List<Trip> candidates = tripRepository.findVisitMailCandidates(today,
-                    today.minusDays(properties.mailLookbackDays()));
-            for (Trip trip : candidates) {
-                if (!shouldSend(trip, today)) {
+            List<Trip> trips = visitCheckService.filterEligible(tripRepository.findVisitMailCandidates(today,
+                    today.minusDays(properties.mailLookbackDays())), today);
+            List<Long> userIds = trips.stream().map(Trip::getUserId).distinct().toList();
+            Set<Long> agreed = userConsentService.findUserIdsAgreedToAll(userIds, MAIL_CONSENTS);
+            Map<Long, String> emails = userService.getEmails(agreed);
+            for (Trip trip : trips) {
+                String email = emails.get(trip.getUserId());
+                if (email == null) {
+                    continue;
+                }
+                // 다른 실행(다른 인스턴스·겹친 스케줄)이 먼저 선점했으면 건너뛴다
+                LocalDateTime claimedAt = LocalDateTime.now(clock).truncatedTo(ChronoUnit.SECONDS);
+                if (!claim(trip.getId(), claimedAt)) {
                     continue;
                 }
                 try {
-                    mailSender.send(userService.getById(trip.getUserId()).getEmail(), trip);
-                    markSent(trip.getId());
-                    sent++;
+                    mailSender.send(email, trip);
                 } catch (MailException e) {
                     log.warn("방문 확인 메일 발송 실패 tripId={}: {}", trip.getId(), e.getMessage());
+                    release(trip.getId(), claimedAt);
                     failed++;
+                    continue;
+                } catch (RuntimeException e) {
+                    release(trip.getId(), claimedAt);
+                    throw e;
                 }
+                markSent(trip.getId(), claimedAt);
+                sent++;
             }
             batchJobLogService.finish(jobLog, failed == 0 ? BatchJobStatus.SUCCESS : BatchJobStatus.PARTIAL,
                     sent, failed, 0, null);
@@ -71,15 +92,24 @@ public class VisitCheckMailJob {
         }
     }
 
-    private boolean shouldSend(Trip trip, LocalDate today) {
-        Long userId = trip.getUserId();
-        return visitCheckService.isEligible(trip, today)
-                && userConsentService.isAgreed(userId, ConsentType.BEHAVIOR_DATA)
-                && userConsentService.isAgreed(userId, ConsentType.EMAIL_NOTIFICATION);
+    private boolean claim(Long tripId, LocalDateTime claimedAt) {
+        LocalDateTime staleBefore = claimedAt.minus(properties.mailClaimTimeout());
+        Integer updated = transactionTemplate.execute(
+                status -> tripRepository.claimVisitEmail(tripId, claimedAt, staleBefore));
+        return updated != null && updated == 1;
     }
 
-    private void markSent(Long tripId) {
-        transactionTemplate.executeWithoutResult(status -> tripRepository.findById(tripId)
-                .ifPresent(trip -> trip.markVisitEmailSent(LocalDateTime.now(clock))));
+    private void markSent(Long tripId, LocalDateTime claimedAt) {
+        LocalDateTime sentAt = LocalDateTime.now(clock).truncatedTo(ChronoUnit.SECONDS);
+        Integer updated = transactionTemplate.execute(
+                status -> tripRepository.markVisitEmailSent(tripId, claimedAt, sentAt));
+        if (updated == null || updated != 1) {
+            // 발송이 제한 시간보다 오래 걸려 다른 실행이 선점을 다시 가져간 경우. 메일이 한 번 더 갈 수 있다
+            log.warn("방문 확인 메일은 보냈지만 선점이 넘어가 보낸 시각을 남기지 못함 tripId={}", tripId);
+        }
+    }
+
+    private void release(Long tripId, LocalDateTime claimedAt) {
+        transactionTemplate.executeWithoutResult(status -> tripRepository.releaseVisitEmail(tripId, claimedAt));
     }
 }

@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -60,14 +61,38 @@ public interface TripRepository extends JpaRepository<Trip, Long> {
 
     @Query("""
             select t from Trip t
-            where t.endDate < :today and t.endDate >= :since and t.confirmedPlanId is not null
+            where t.endDate < :today and t.confirmedPlanId is not null
               and t.visitEmailSentAt is null
+              and (t.endDate >= :since or t.visitEmailClaimedAt is not null)
               and (t.visitCheckStatus is null
                    or t.visitCheckStatus = com.jkymhs.backend.domain.trip.entity.VisitCheckStatus.PENDING)
               and (t.visitCheckNextAt is null or t.visitCheckNextAt <= :today)
             order by t.id asc
             """)
     List<Trip> findVisitMailCandidates(LocalDate today, LocalDate since);
+
+    // 방문 확인 메일 선점: 아직 안 보냈고, 아무도 발송 중이 아니거나 발송 중 표시가 staleBefore보다 오래된 여행만
+    // "발송 중" 시각을 찍는다. 1이면 이 실행이 보낼 차례다. 오래된 표시는 발송 도중 서버가 죽은 경우라 다시 가져간다
+    @Modifying
+    @Query("""
+            update Trip t set t.visitEmailClaimedAt = :now
+            where t.id = :id and t.visitEmailSentAt is null
+              and (t.visitEmailClaimedAt is null or t.visitEmailClaimedAt < :staleBefore)
+            """)
+    int claimVisitEmail(Long id, LocalDateTime now, LocalDateTime staleBefore);
+
+    // 발송 성공: 내가 선점한 표시일 때만 보낸 시각을 남기고 발송 중 표시를 지운다
+    @Modifying
+    @Query("""
+            update Trip t set t.visitEmailSentAt = :sentAt, t.visitEmailClaimedAt = null
+            where t.id = :id and t.visitEmailClaimedAt = :claimedAt
+            """)
+    int markVisitEmailSent(Long id, LocalDateTime claimedAt, LocalDateTime sentAt);
+
+    // 발송 실패 시 선점을 되돌린다. 내가 찍은 시각일 때만 지운다
+    @Modifying
+    @Query("update Trip t set t.visitEmailClaimedAt = null where t.id = :id and t.visitEmailClaimedAt = :claimedAt")
+    int releaseVisitEmail(Long id, LocalDateTime claimedAt);
 
     @Query("select t.id from Trip t where t.userId = :userId")
     List<Long> findIdsByUserId(Long userId);

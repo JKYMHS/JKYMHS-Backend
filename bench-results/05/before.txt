@@ -1,0 +1,19 @@
+# 05-A 방문 확인 메일: 대상 여행 100건, SMTP 목 5ms/건, 회차 5
+single round=0 sent=100 failed=0 mails=100 sql=604 sqlPerTrip=6.04 timeMs=4657
+single round=1 sent=100 failed=0 mails=100 sql=604 sqlPerTrip=6.04 timeMs=4356
+single round=2 sent=100 failed=0 mails=100 sql=604 sqlPerTrip=6.04 timeMs=4168
+single round=3 sent=100 failed=0 mails=100 sql=604 sqlPerTrip=6.04 timeMs=4505
+single round=4 sent=100 failed=0 mails=100 sql=604 sqlPerTrip=6.04 timeMs=4663
+concurrent2 round=0 jobSent=200 mails=200 distinctTrips=100 duplicateMails=100 tripsMailedTwice=100 sql=1189 timeMs=4715
+concurrent2 round=1 jobSent=200 mails=200 distinctTrips=100 duplicateMails=100 tripsMailedTwice=100 sql=1193 timeMs=4771
+concurrent2 round=2 jobSent=200 mails=200 distinctTrips=100 duplicateMails=100 tripsMailedTwice=100 sql=1186 timeMs=4377
+concurrent2 round=3 jobSent=200 mails=200 distinctTrips=100 duplicateMails=100 tripsMailedTwice=100 sql=1192 timeMs=4591
+concurrent2 round=4 jobSent=200 mails=200 distinctTrips=100 duplicateMails=100 tripsMailedTwice=100 sql=1188 timeMs=4269
+concurrent2 median timeMs=4591 (min 4269, max 4771)
+# 05-B AI 일일 한도 10회, 동시 요청 20개, 회차 5
+round=0 http={202=10, 429=10} accepted=10 overLimit=0 dbRows={DONE=10} timeMs=1032
+round=1 http={202=10, 429=10} accepted=10 overLimit=0 dbRows={DONE=10} timeMs=649
+round=2 http={202=10, 429=10} accepted=10 overLimit=0 dbRows={DONE=10} timeMs=679
+round=3 http={202=10, 429=10} accepted=10 overLimit=0 dbRows={DONE=10} timeMs=719
+round=4 http={202=10, 429=10} accepted=10 overLimit=0 dbRows={DONE=10} timeMs=573
+total overLimit=0 (5 rounds)

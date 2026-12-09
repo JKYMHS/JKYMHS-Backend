@@ -97,6 +97,9 @@ public class Trip extends BaseTimeEntity {
 
     private LocalDateTime visitEmailSentAt;
 
+    // 방문 확인 메일 "발송 중" 표시. 배치가 선점한 시각이고, 보내고 나면 비운다
+    private LocalDateTime visitEmailClaimedAt;
+
     // @Version은 충돌 예외가 409로 안 바뀌어 쓰지 않음
     @Column(nullable = false)
     private int version;
@@ -232,5 +235,6 @@ public class Trip extends BaseTimeEntity {
 
     public void markVisitEmailSent(LocalDateTime now) {
         this.visitEmailSentAt = now;
+        this.visitEmailClaimedAt = null;
     }
 }
