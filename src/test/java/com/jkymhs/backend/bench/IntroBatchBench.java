@@ -40,7 +40,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class IntroBatchBench extends IntegrationTestSupport {
 
     private static final Path CSV_DIR = Path.of(System.getProperty("bench.csvDir",
-            "/work/code/project/JKYMHS-Backend/tools/tourapi/data"));
+            "tools/tourapi/data"));
     private static final Path OUT = Path.of("build/bench/01b");
     private static final int WARMUP = 1;
     private static final int RUNS = 3;
@@ -136,7 +136,12 @@ class IntroBatchBench extends IntegrationTestSupport {
         List<String> columns = jdbcTemplate.queryForList("SELECT column_name FROM information_schema.columns "
                 + "WHERE table_schema = DATABASE() AND table_name = ? ORDER BY ordinal_position", String.class, table);
         String row = columns.stream().filter(col -> !TIME_COLUMNS.contains(col))
-                .map(col -> "COALESCE(CAST(`" + col + "` AS CHAR), '<null>')")
+                // NULL은 'N', 값은 'V길이:값'으로 적어 NULL과 문자열, 값 안의 '|'를 서로 구분한다
+                .map(col -> {
+                    String value = "CAST(`" + col + "` AS CHAR)";
+                    return "CASE WHEN `" + col + "` IS NULL THEN 'N' "
+                            + "ELSE CONCAT('V', CHAR_LENGTH(" + value + "), ':', " + value + ") END";
+                })
                 .reduce((a, b) -> a + ", '|', " + b).orElseThrow();
         // 행마다 MD5 앞 15자리(60비트)를 더한다: 순서와 무관하고 행이 하나라도 다르면 바뀐다
         return jdbcTemplate.queryForObject("SELECT CONCAT(COUNT(*), ':', COALESCE(SUM(CAST(CONV(LEFT(MD5(CONCAT("

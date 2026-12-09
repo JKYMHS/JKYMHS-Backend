@@ -55,7 +55,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ScheduleSaveBehaviorBench extends TripApiTestSupport {
 
     private static final Path CSV_DIR = Path.of(System.getProperty("bench.csvDir",
-            "/work/code/project/JKYMHS-Backend/tools/tourapi/data"));
+            "tools/tourapi/data"));
     private static final Path OUT = Path.of("build/bench/behavior");
     private static final int[] EXISTING = {0, 500, 2000};
     private static final int PLACES = 30;

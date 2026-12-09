@@ -61,6 +61,8 @@ tasks.register('bench', Test) {
 		includeTags 'bench'
 	}
 	maxHeapSize = '2g'
+	// ./gradlew bench -Dbench.csvDir=... 처럼 준 bench.* 설정을 측정 JVM에 넘긴다
+	systemProperties System.getProperties().findAll { it.key.toString().startsWith('bench.') }
 	testLogging {
 		events 'passed', 'failed'
 		showStandardStreams = true

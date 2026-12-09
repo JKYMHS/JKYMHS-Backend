@@ -37,7 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 abstract class LoadBenchSupport extends IntegrationTestSupport {
 
     static final Path CSV_DIR = Path.of(System.getProperty("bench.csvDir",
-            "/work/code/project/JKYMHS-Backend/tools/tourapi/data"));
+            "tools/tourapi/data"));
     static final Path RESULT_FILE = Path.of("build/bench/load-results.tsv");
     static final int CHUNK = 1000;
     private static final List<String> COUNTERS = List.of("Questions", "Com_insert", "Com_select", "Com_update");
