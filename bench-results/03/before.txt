@@ -1,0 +1,6 @@
+# 개선 전 측정 (측정 테스트 커밋 직후 코드)
+# 조건: 경로 API 지연 4s, Hikari max=10 connection-timeout=3s, 읽기 스레드 4개(GET /api/contents?tab=place 반복), 저장 1건당 외부 구간 2개(ODsay+카카오 각 1회)
+N	saveOk	saveFail	saveP50ms	saveMaxMs	maxActive	maxPending	hikariTimeouts	readCount	readFail	readP95ms	readMaxMs	maxConnHoldMs	externalCalls
+1	1	0	4177	4177	1	0	0	0	0	-	-	4141	4
+10	10	0	4211	4301	10	4	4	28	4	3018	3023	4222	40
+20	10	10	4185	4285	10	14	14	21	4	3011	3012	4249	40

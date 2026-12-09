@@ -30,7 +30,7 @@ import com.jkymhs.backend.global.model.Companion;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -48,7 +48,6 @@ import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
-@Transactional(readOnly = true)
 public class RecommendationSaveService {
     static final String NOT_FOUND_MESSAGE = "추천 결과가 만료되었습니다. 다시 추천받아주세요.";
     private static final DateTimeFormatter PLAN_NAME_DATE = DateTimeFormatter.ofPattern("MM.dd");
@@ -62,9 +61,11 @@ public class RecommendationSaveService {
     private final RegionService regionService;
     private final RouteService routeService;
     private final ApplicationEventPublisher eventPublisher;
+    private final TransactionTemplate transactionTemplate;
     private final Clock clock;
 
-    @Transactional
+    // 경로 계산(외부 API, 수 초 걸릴 수 있음)은 트랜잭션 밖에서 하고, DB 쓰기만 짧은 트랜잭션으로 묶는다.
+    // 트랜잭션 안에서 외부 API를 기다리면 그동안 DB 커넥션을 붙잡아 풀이 바닥나고 다른 API까지 막힌다
     public RecommendationSaveResponse save(Long userId, Long requestId, RecommendationSaveRequest body) {
         RecommendationSaveRequest.Target target = body.target();
         if ((target.tripId() == null) == (target.newTrip() == null)) {
@@ -85,17 +86,19 @@ public class RecommendationSaveService {
                 : "AI 추천 · " + request.getStartDate().format(PLAN_NAME_DATE);
         PlanDraft draft = new PlanDraft(planName, request.getSource(), request.getId(), items);
 
-        TripPlanIds ids;
-        boolean confirmed;
-        if (target.tripId() != null) {
-            ids = tripService.addPlan(userId, target.tripId(), draft, body.confirm());
-            confirmed = body.confirm();
-        } else {
-            ids = tripService.createTripWithPlan(userId, newTrip(request, target.newTrip()), draft);
-            confirmed = true;
-        }
-        publishRemoved(userId, course, body.removedIds(), ids.tripId(), companion, now);
-        return new RecommendationSaveResponse(ids.tripId(), ids.planId(), confirmed);
+        return transactionTemplate.execute(status -> {
+            TripPlanIds ids;
+            boolean confirmed;
+            if (target.tripId() != null) {
+                ids = tripService.addPlan(userId, target.tripId(), draft, body.confirm());
+                confirmed = body.confirm();
+            } else {
+                ids = tripService.createTripWithPlan(userId, newTrip(request, target.newTrip()), draft);
+                confirmed = true;
+            }
+            publishRemoved(userId, course, body.removedIds(), ids.tripId(), companion, now);
+            return new RecommendationSaveResponse(ids.tripId(), ids.planId(), confirmed);
+        });
     }
 
     private List<PlanItemDraft> items(CourseResponse course, RecommendationSaveRequest body, String companion) {
