@@ -5,8 +5,7 @@ import com.jkymhs.backend.domain.route.service.RouteRedisKeys;
 import com.jkymhs.backend.domain.trip.TripApiTestSupport;
 import com.jkymhs.backend.domain.trip.event.CalendarEventsOrphanedEvent;
 import com.jkymhs.backend.domain.trip.event.ConfirmedPlanChangedEvent;
-import com.jkymhs.backend.global.event.BehaviorSignalEvent;
-import com.jkymhs.backend.global.event.BehaviorSignalType;
+import com.jkymhs.backend.global.event.ScheduleSaveSignalEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -150,10 +149,9 @@ class PlanSaveApiTest extends TripApiTestSupport {
 
         savePlan(token, tripId, planId, 1, items(item(first, 101L, 1, 1), item(null, 102L, 1, 2))).andExpect(status().isOk());
 
-        List<BehaviorSignalEvent> signals = eventsOf(BehaviorSignalEvent.class);
+        List<ScheduleSaveSignalEvent> signals = eventsOf(ScheduleSaveSignalEvent.class);
         assertThat(signals).singleElement().satisfies(signal -> {
-            assertThat(signal.contentId()).isEqualTo(102L);
-            assertThat(signal.type()).isEqualTo(BehaviorSignalType.SCHEDULE_SAVE);
+            assertThat(signal.contentIds()).containsExactly(102L);
             assertThat(signal.companion()).isEqualTo("friends");
             assertThat(signal.tripId()).isEqualTo(tripId);
         });

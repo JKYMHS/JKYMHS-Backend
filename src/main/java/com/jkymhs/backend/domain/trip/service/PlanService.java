@@ -22,8 +22,7 @@ import com.jkymhs.backend.domain.trip.event.ConfirmedPlanSwitchedEvent;
 import com.jkymhs.backend.domain.trip.repository.PlanItemRepository;
 import com.jkymhs.backend.domain.trip.repository.PlanRepository;
 import com.jkymhs.backend.domain.trip.repository.VisitReviewRepository;
-import com.jkymhs.backend.global.event.BehaviorSignalEvent;
-import com.jkymhs.backend.global.event.BehaviorSignalType;
+import com.jkymhs.backend.global.event.ScheduleSaveSignalEvent;
 import com.jkymhs.backend.global.exception.CustomException;
 import com.jkymhs.backend.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -411,11 +410,11 @@ public class PlanService {
     }
 
     private void publishScheduleSignals(Long userId, Trip trip, Collection<Long> contentIds) {
-        LocalDateTime now = LocalDateTime.now(clock);
-        for (Long contentId : contentIds) {
-            eventPublisher.publishEvent(new BehaviorSignalEvent(userId, contentId, BehaviorSignalType.SCHEDULE_SAVE,
-                    trip.getCompanion().code(), trip.getId(), now));
+        if (contentIds.isEmpty()) {
+            return;
         }
+        eventPublisher.publishEvent(new ScheduleSaveSignalEvent(userId, List.copyOf(contentIds),
+                trip.getCompanion().code(), trip.getId(), LocalDateTime.now(clock)));
     }
 
     private static PlaceSnapshot place(ContentSnapshot content) {
