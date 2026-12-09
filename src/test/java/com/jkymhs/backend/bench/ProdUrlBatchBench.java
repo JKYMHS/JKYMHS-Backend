@@ -60,7 +60,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ProdUrlBatchBench extends TripApiTestSupport {
 
     private static final Path CSV_DIR = Path.of(System.getProperty("bench.csvDir",
-            "/work/code/project/JKYMHS-Backend/tools/tourapi/data"));
+            "tools/tourapi/data"));
     private static final Path OUT = Path.of("build/bench/prod-url");
     private static final int WARMUP = 2;
     private static final int RUNS = 5;
