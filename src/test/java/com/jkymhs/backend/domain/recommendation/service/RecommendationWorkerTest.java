@@ -162,6 +162,66 @@ class RecommendationWorkerTest extends RecommendationTestSupport {
     }
 
     @Test
+    @DisplayName("마감은 접수 시각 기준이다: 접수 10초 뒤에 시작하면 AI 대기 시간은 남은 15초다")
+    void aiTimeoutIsTimeLeftSinceRequested() throws Exception {
+        loadSeoulPlaces();
+        List<Duration> timeouts = new ArrayList<>();
+        useAi(new AiCourseClient() {
+            @Override
+            public AiCourseResponse compose(AiCourseRequest request) {
+                throw new AssertionError("대기 시간 없이 부르면 안 된다");
+            }
+
+            @Override
+            public AiCourseResponse compose(AiCourseRequest request, Duration timeout) {
+                timeouts.add(timeout);
+                return new MockAiCourseClient().compose(request);
+            }
+        });
+
+        long requestId = runFor(insertRequest(user.getId(), RecommendationStatus.PENDING,
+                LocalDateTime.now(clock).minusSeconds(10)));
+
+        assertThat(statusOf(requestId)).isEqualTo("DONE");
+        assertThat(timeouts).containsExactly(Duration.ofSeconds(15));
+    }
+
+    @Test
+    @DisplayName("큐에서 기다리다 접수 후 마감(25초)이 이미 지났으면 AI를 부르지 않고 바로 기본 추천 코스로 끝난다")
+    void deadlinePassedBeforeStart() throws Exception {
+        loadSeoulPlaces();
+        AtomicInteger calls = new AtomicInteger();
+        useAi(request -> {
+            calls.incrementAndGet();
+            return new MockAiCourseClient().compose(request);
+        });
+
+        long requestId = runFor(insertRequest(user.getId(), RecommendationStatus.PENDING,
+                LocalDateTime.now(clock).minusSeconds(26)));
+
+        assertThat(calls.get()).isZero();
+        assertThat(statusOf(requestId)).isEqualTo("FALLBACK");
+    }
+
+    @Test
+    @DisplayName("규칙 위반 뒤 마감까지 남은 시간이 모자라면 다시 요청하지 않고 기본 추천 코스로 끝난다")
+    void noRetryWhenTimeIsShort() throws Exception {
+        loadSeoulPlaces();
+        AtomicInteger calls = new AtomicInteger();
+        MockAiCourseClient mock = new MockAiCourseClient();
+        useAi(request -> {
+            calls.incrementAndGet();
+            clock.advance(Duration.ofSeconds(24));
+            return withUnknownId(mock.compose(request));
+        });
+
+        long requestId = runFor(insertPending());
+
+        assertThat(calls.get()).isEqualTo(1);
+        assertThat(statusOf(requestId)).isEqualTo("FALLBACK");
+    }
+
+    @Test
     @DisplayName("allowOverPace=true인데 AI가 실패하면 기본 추천 코스도 하루 장소 수를 올려 꼭 포함할 장소를 모두 넣는다")
     void allowOverPaceFallback() throws Exception {
         loadSeoulPlaces();
