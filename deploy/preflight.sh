@@ -19,7 +19,7 @@ section() { printf '\n== %s\n' "$*"; }
 # 따옴표 없는 값은 공백 뒤 #부터 주석으로 버린다. 화면에는 안 찍는다.
 env_raw() {
   local v
-  v=$(grep -E "^[[:space:]]*(export[[:space:]]+)?$2=" "$1" 2>/dev/null | tail -1 | cut -d= -f2-)
+  v=$(grep -E "^[[:space:]]*(export[[:space:]]+)?$2[[:space:]]*=" "$1" 2>/dev/null | tail -1 | sed -E 's/^[^=]*=[[:space:]]*//')
   printf '%s' "${v%$'\r'}"
 }
 env_get() {
@@ -27,7 +27,7 @@ env_get() {
   case "$v" in
     \"*) v="${v#\"}"; v="${v%%\"*}" ;;
     \'*) v="${v#\'}"; v="${v%%\'*}" ;;
-    *) v="${v%%[[:space:]]#*}" ;;
+    *) v="${v%%[[:space:]]#*}"; v="${v%"${v##*[![:space:]]}"}" ;;  # 주석을 떼고 끝 공백도 뗀다 (compose와 같게)
   esac
   printf '%s' "$v"
 }
@@ -40,7 +40,7 @@ dollar_keys() {
     [[ "$v" == *'$'* ]] && printf '%s ' "$k"
   done < <(env_keys "$1")
 }
-env_keys() { grep -oE '^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=' "$1" | sed -E 's/^[[:space:]]*(export[[:space:]]+)?//; s/=$//' | sort -u; }
+env_keys() { grep -oE '^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=' "$1" | sed -E 's/^[[:space:]]*(export[[:space:]]+)?//; s/[[:space:]]*=$//' | sort -u; }
 
 [ "$(id -u)" -eq 0 ] || warn "root가 아니다. sudo ./preflight.sh로 돌려야 DB·도커 점검이 맞게 나온다"
 
@@ -125,21 +125,27 @@ if [ -f "$APP_ENV" ]; then
   while read -r k; do
     v=$(env_get "$APP_ENV" "$k")
     case "$k" in
-      SPRING_DATASOURCE_*|SPRING_DATA_REDIS_*) spring+=("$k") ;;
+      # 연결 대상·계정을 바꾸는 값만. HIKARI_* 같은 성능 설정은 상관없다
+      SPRING_DATASOURCE_URL|SPRING_DATASOURCE_USERNAME|SPRING_DATASOURCE_PASSWORD|SPRING_DATA_REDIS_URL|SPRING_DATA_REDIS_HOST|SPRING_DATA_REDIS_PORT) spring+=("$k") ;;
       DB_HOST|DB_PORT|REDIS_HOST|REDIS_PORT|FRONTEND_BASE_URL|CORS_ALLOWED_ORIGINS) ;;  # compose가 덮거나 브라우저 주소라 상관없음
       *) [[ "$v" == *localhost* || "$v" == *127.0.0.1* ]] && localish+=("$k") ;;
     esac
   done < <(env_keys "$APP_ENV")
   bad=$(dollar_keys "$APP_ENV")
   [ -n "$bad" ] && fail "값에 \$가 하나만 있다 (\$\$로 바꿔야 함, 작은따옴표 값은 그대로 둔다): $bad" || ok "값에 홑 \$ 없음"
-  ((${#spring[@]})) && fail "compose의 DB_HOST=mysql보다 우선하는 값이 있다. 지운다: ${spring[*]}" || ok "SPRING_DATASOURCE_*·SPRING_DATA_REDIS_* 없음"
+  ((${#spring[@]})) && fail "compose의 DB_HOST=mysql 등보다 우선하는 값이 있다. 지운다: ${spring[*]}" || ok "DB·Redis 연결을 덮어쓰는 SPRING_* 값 없음"
   ((${#localish[@]})) && warn "컨테이너 안에서 닿지 않는 localhost 값: ${localish[*]}"
   if [ -z "$(env_get "$APP_ENV" MAIL_HOST)" ]; then warn "MAIL_HOST가 없어 기본값 localhost:1025를 쓴다. 메일을 보낸다면 실제 SMTP 주소를 넣는다"; fi
   csv=$(env_get "$APP_ENV" TOUR_IMPORT_CSV_DIR); [ "$csv" != / ] && csv="${csv%/}"
   if [ -n "$csv" ]; then
-    csv_re=$(printf '%s' "$csv" | sed 's/[][\.*^$/+?(){}|]/\\&/g')
-    grep -qE "^[[:space:]]*-[[:space:]]*\"?${csv_re}:" compose.prod.yaml 2>/dev/null && ok "TOUR_IMPORT_CSV_DIR 폴더가 compose에 붙어 있다" \
-      || warn "TOUR_IMPORT_CSV_DIR=$csv. compose의 app에 volumes: - $csv:$csv:ro 를 넣어야 한다"
+    # compose가 해석한 app 서비스의 볼륨 중 컨테이너 쪽 경로가 이 폴더(또는 그 위)인 게 있는지 본다
+    vargs=(-f compose.prod.yaml --env-file "$APP_ENV"); [ -f "$MYSQL_ENV" ] && vargs+=(--env-file "$MYSQL_ENV"); [ -f tag.env ] && vargs+=(--env-file tag.env)
+    if command -v python3 >/dev/null && docker compose "${vargs[@]}" config --format json 2>/dev/null \
+        | CSV="$csv" python3 -c 'import json,os,sys
+c=os.environ["CSV"]; vs=json.load(sys.stdin)["services"]["app"].get("volumes") or []
+sys.exit(0 if any(v.get("target") and (c==v["target"].rstrip("/") or c.startswith(v["target"].rstrip("/")+"/")) for v in vs) else 1)' 2>/dev/null; then
+      ok "TOUR_IMPORT_CSV_DIR 폴더가 app 컨테이너에 붙어 있다"
+    else warn "TOUR_IMPORT_CSV_DIR=$csv. compose의 app에 volumes: - $csv:$csv:ro 를 넣어야 한다"; fi
   fi
 else fail "$APP_ENV 없음: sudo install -m 600 /etc/jkymhs/jkymhs.env $APP_ENV 후 고친다"; fi
 
