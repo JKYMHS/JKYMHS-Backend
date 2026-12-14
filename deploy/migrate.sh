@@ -23,7 +23,18 @@ fresh=0
 if [ "${1:-}" = "--fresh" ]; then fresh=1; shift; fi
 say() { printf '\n== %s\n' "$*"; }
 die() { printf '\n[중단] %s\n' "$*" >&2; exit 1; }
-env_get() { grep -E "^[[:space:]]*(export[[:space:]]+)?$2[[:space:]]*=" "$1" 2>/dev/null | tail -1 | sed -E "s/^[^=]*=[[:space:]]*//; s/^['\"]//; s/['\"][[:space:]]*$//"; }
+# env 파일에서 KEY 값을 읽는다 (preflight.sh와 같은 규칙: 마지막 줄, 따옴표 벗김, 따옴표 없는 값은 " #" 뒤 주석 버림). 없으면 빈 값
+env_get() {
+  local v
+  v=$(grep -E "^[[:space:]]*(export[[:space:]]+)?$2[[:space:]]*=" "$1" 2>/dev/null | tail -1 | sed -E 's/^[^=]*=[[:space:]]*//') || true
+  v="${v%$'\r'}"
+  case "$v" in
+    \"*) v="${v#\"}"; v="${v%%\"*}" ;;
+    \'*) v="${v#\'}"; v="${v%%\'*}" ;;
+    *) v="${v%%[[:space:]]#*}"; v="${v%"${v##*[![:space:]]}"}" ;;
+  esac
+  printf '%s' "$v"
+}
 dc() { docker compose -f compose.prod.yaml --env-file "$APP_ENV" --env-file "$MYSQL_ENV" --env-file tag.env "$@"; }
 # 컨테이너 MySQL에 root로 SQL을 보낸다 (비밀번호는 컨테이너 안의 환경변수로만 쓴다)
 cdb() { dc exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N "$@"' mysql "$@"; }
@@ -32,6 +43,9 @@ first_unit() { local u; for u in "$@"; do if unit_exists "$u"; then echo "$u"; r
 
 [ "$(id -u)" -eq 0 ] || die "sudo ./migrate.sh 로 돌린다"
 [ -f tag.env ] || die "tag.env가 없다. 먼저 sudo ./setup.sh"
+# migrate·rollback이 동시에 돌지 않게 한다
+exec 9>.migrate.lock
+flock -n 9 || die "migrate.sh나 rollback.sh가 이미 돌고 있다"
 
 # SSH가 끊겨도(SIGHUP) 끝까지 가고, 출력은 파일에도 남긴다. tee도 HUP을 무시하도록 이 순서로 건다.
 install -d -m 700 backup
@@ -79,6 +93,7 @@ fi
 
 if [ "$fresh" -eq 1 ]; then
   say "지난 시도의 컨테이너 DB 볼륨 지우기"
+  [ -f "$MARKER" ] && die "그새 이전이 끝났다($MARKER). 볼륨을 지우지 않는다"
   dc rm -sf mysql >/dev/null 2>&1 || true
   docker volume rm "${PROJECT}_mysql-data" >/dev/null 2>&1 || true
   echo "지웠다 (호스트 DB는 그대로다)"
@@ -148,7 +163,9 @@ if systemctl disable jkymhs "${host_units[@]}" >/dev/null 2>&1; then echo "끔: 
 else echo "[확인 필요] 호스트 서비스 disable이 실패했다"; fi
 
 say "8) 매일 03:30 백업"
-printf '# 컨테이너 MySQL 매일 백업, 7일 보관 (migrate.sh가 만듦)\n30 3 * * * root %s/backup.sh >> %s/backup/backup.log 2>&1\n' "$here" "$here" > "$CRON_FILE"
+# 이번에 쓴 env 파일 경로와 프로젝트 이름을 cron에도 그대로 넘긴다
+printf '# 컨테이너 MySQL 매일 백업, 7일 보관 (migrate.sh가 만듦)\n30 3 * * * root APP_ENV_FILE=%q MYSQL_ENV_FILE=%q COMPOSE_PROJECT_NAME=%q %q/backup.sh >> %q/backup/backup.log 2>&1\n' \
+  "$APP_ENV" "$MYSQL_ENV" "$PROJECT" "$here" "$here" > "$CRON_FILE"
 chmod 644 "$CRON_FILE"
 echo "$CRON_FILE"
 systemctl is-active --quiet cron || echo "[확인 필요] cron 서비스가 돌고 있지 않다: sudo systemctl enable --now cron"

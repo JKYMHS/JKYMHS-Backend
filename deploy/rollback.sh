@@ -16,12 +16,25 @@ with_data=0
 [ "${1:-}" = "--with-data" ] && with_data=1
 say() { printf '\n== %s\n' "$*"; }
 die() { printf '\n[중단] %s\n' "$*" >&2; exit 1; }
-env_get() { grep -E "^[[:space:]]*(export[[:space:]]+)?$2[[:space:]]*=" "$1" 2>/dev/null | tail -1 | sed -E "s/^[^=]*=[[:space:]]*//; s/^['\"]//; s/['\"][[:space:]]*$//"; }
+# env 파일에서 KEY 값을 읽는다 (preflight.sh와 같은 규칙: 마지막 줄, 따옴표 벗김, 따옴표 없는 값은 " #" 뒤 주석 버림). 없으면 빈 값
+env_get() {
+  local v
+  v=$(grep -E "^[[:space:]]*(export[[:space:]]+)?$2[[:space:]]*=" "$1" 2>/dev/null | tail -1 | sed -E 's/^[^=]*=[[:space:]]*//') || true
+  v="${v%$'\r'}"
+  case "$v" in
+    \"*) v="${v#\"}"; v="${v%%\"*}" ;;
+    \'*) v="${v#\'}"; v="${v%%\'*}" ;;
+    *) v="${v%%[[:space:]]#*}"; v="${v%"${v##*[![:space:]]}"}" ;;
+  esac
+  printf '%s' "$v"
+}
 dc() { docker compose -f compose.prod.yaml --env-file "$APP_ENV" --env-file "$MYSQL_ENV" --env-file tag.env "$@"; }
 unit_exists() { systemctl list-unit-files "$1.service" --no-legend 2>/dev/null | grep -q .; }
 first_unit() { local u; for u in "$@"; do if unit_exists "$u"; then echo "$u"; return; fi; done; }
 
 [ "$(id -u)" -eq 0 ] || die "sudo ./rollback.sh 로 돌린다"
+exec 9>.migrate.lock
+flock -n 9 || die "migrate.sh나 rollback.sh가 이미 돌고 있다"
 install -d -m 700 backup
 log="backup/rollback-$(date +%Y%m%d-%H%M%S).log"
 trap '' HUP
@@ -51,9 +64,9 @@ fi
 
 if [ "$with_data" -eq 1 ]; then
   say "컨테이너 DB 덤프"
+  # 여기서 컨테이너를 다 내리기 전까지 실패하면 컨테이너를 다시 켜서 서비스를 살린다
+  trap 'code=$?; trap - EXIT; if [ $code -ne 0 ]; then echo "[실패] 컨테이너를 다시 켠다"; dc up -d; fi; flush_log; exit $code' EXIT
   dc stop app
-  # 여기서 실패하면 앱 컨테이너를 다시 켜서 서비스를 살린다
-  trap 'code=$?; trap - EXIT; if [ $code -ne 0 ]; then echo "[실패] 앱 컨테이너를 다시 켠다"; dc start app; fi; flush_log; exit $code' EXIT
   dump="backup/container-$(date +%Y%m%d-%H%M%S).sql.gz"
   ( umask 077
     dc exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump -uroot --single-transaction --routines --triggers --events --set-gtid-purged=OFF "$MYSQL_DATABASE"' \
@@ -61,13 +74,15 @@ if [ "$with_data" -eq 1 ]; then
   gunzip -t "$dump.tmp"
   mv "$dump.tmp" "$dump"
   echo "덤프: $dump ($(du -h "$dump" | cut -f1))"
-  trap flush_log EXIT
 fi
 
 say "컨테이너 내리기"
+if [ "$with_data" -eq 0 ]; then
+  trap 'code=$?; trap - EXIT; if [ $code -ne 0 ]; then echo "[실패] 컨테이너를 다시 켠다"; dc up -d; fi; flush_log; exit $code' EXIT
+fi
 dc stop
-# 여기부터 실패하면 양쪽이 다 꺼져 있다. 도커로 다시 돌아가는 명령을 남긴다
-back="cd $(pwd) && sudo docker compose -f compose.prod.yaml --env-file $APP_ENV --env-file $MYSQL_ENV --env-file tag.env up -d"
+# 여기부터 실패하면 양쪽이 다 꺼져 있을 수 있다. 호스트 서비스를 끄고 도커로 다시 돌아가는 명령을 남긴다
+back="sudo systemctl disable --now jkymhs ${host_units[*]} ; cd $(pwd) && sudo docker compose -f compose.prod.yaml --env-file $APP_ENV --env-file $MYSQL_ENV --env-file tag.env up -d"
 trap 'code=$?; trap - EXIT; if [ $code -ne 0 ]; then echo "[실패] 지금 호스트 앱도 컨테이너도 꺼져 있을 수 있다. 원인을 못 고치면 도커로 다시 돌아간다: $back"; fi; flush_log; exit $code' EXIT
 
 say "호스트 MySQL·Redis 켜기"
