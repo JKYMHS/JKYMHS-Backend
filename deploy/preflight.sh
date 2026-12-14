@@ -116,6 +116,7 @@ if [ -f "$APP_ENV" ]; then
   check_mode "$APP_ENV"
   [ "$(readlink -f "$APP_ENV")" = /etc/jkymhs/jkymhs.env ] && fail "docker.env가 원본 jkymhs.env를 가리킨다. 복사본을 써야 한다"
   [ -f /etc/jkymhs/jkymhs.env ] && ok "원본 jkymhs.env는 그대로 있다 (되돌리기용)"
+  [ "$(env_get "$APP_ENV" DB_USERNAME)" = root ] && fail "DB_USERNAME이 root다. 컨테이너 MySQL은 root를 앱 계정으로 만들 수 없다. 다른 이름(예: jkymhs)으로 바꾼다"
   for k in JWT_SECRET DB_PASSWORD; do
     [ -n "$(env_get "$APP_ENV" "$k")" ] && ok "$k 있음" || fail "$k가 비었다"
   done
@@ -126,7 +127,7 @@ if [ -f "$APP_ENV" ]; then
     v=$(env_get "$APP_ENV" "$k")
     case "$k" in
       # 연결 대상·계정을 바꾸는 값만. HIKARI_* 같은 성능 설정은 상관없다
-      SPRING_DATASOURCE_URL|SPRING_DATASOURCE_USERNAME|SPRING_DATASOURCE_PASSWORD|SPRING_DATA_REDIS_URL|SPRING_DATA_REDIS_HOST|SPRING_DATA_REDIS_PORT) spring+=("$k") ;;
+      SPRING_DATASOURCE_URL|SPRING_DATASOURCE_USERNAME|SPRING_DATASOURCE_PASSWORD|SPRING_DATA_REDIS_URL|SPRING_DATA_REDIS_HOST|SPRING_DATA_REDIS_PORT|SPRING_DATA_REDIS_USERNAME|SPRING_DATA_REDIS_PASSWORD|SPRING_DATA_REDIS_SSL_ENABLED) spring+=("$k") ;;
       DB_HOST|DB_PORT|REDIS_HOST|REDIS_PORT|FRONTEND_BASE_URL|CORS_ALLOWED_ORIGINS) ;;  # compose가 덮거나 브라우저 주소라 상관없음
       *) [[ "$v" == *localhost* || "$v" == *127.0.0.1* ]] && localish+=("$k") ;;
     esac

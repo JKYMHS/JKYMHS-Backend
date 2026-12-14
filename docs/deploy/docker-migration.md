@@ -7,6 +7,46 @@
 - 옮긴 뒤에도 호스트 MySQL 데이터(`/var/lib/mysql`)와 옛 jar는 2주 동안 지우지 않는다. 되돌릴 때 쓴다.
 - 명령은 모두 서버에서 `sudo`가 되는 계정으로 실행한다.
 
+## 빠른 길: 스크립트로
+
+아래 0~2단계와 되돌리기를 `setup.sh`·`migrate.sh`·`rollback.sh`가 그대로 한다(`setup.sh`·`migrate.sh`는 `preflight.sh`로 점검한다). 손으로 할 때는 이 절을 건너뛰고 아래 절차를 따른다.
+
+```bash
+# 내 PC에서: deploy/ 파일을 서버로
+scp -P 2222 deploy/*.sh deploy/compose.prod.yaml jkymhs:/tmp/
+# 서버에서
+sudo install -m 755 /tmp/setup.sh /tmp/migrate.sh /tmp/rollback.sh /tmp/deploy.sh /tmp/backup.sh /tmp/preflight.sh /opt/jkymhs/
+sudo install -m 644 /tmp/compose.prod.yaml /opt/jkymhs/
+cd /opt/jkymhs
+sudo ./setup.sh             # 0단계. 서비스 영향 없음. FAIL이 0이 될 때까지 고치고 다시 돌린다
+tmux new -s migrate         # 꼭 tmux 안에서. SSH가 끊기면 tmux attach -t migrate 로 다시 붙는다
+sudo ./migrate.sh <커밋>    # 1·2단계. 새벽 4시 이후에. yes를 치면 시작한다
+```
+
+`setup.sh` (여러 번 돌려도 된다. 이미 있는 `docker.env`·`mysql.env`·`tag.env`는 건드리지 않는다)
+- 도커가 없으면 설치한다(`needrestart`가 운영 서비스를 재시작하지 않게 막는다). `hello-world`로 컨테이너가 뜨는지 본다.
+- 원본 `jkymhs.env`를 복사해 `docker.env`를 만든다.
+  - `SPRING_DATASOURCE_URL`·`USERNAME`·`PASSWORD`와 `SPRING_DATA_REDIS_*`는 주석으로 돌린다. URL의 DB 이름은 `DB_NAME`으로 옮기고(원래 `DB_NAME`과 다르면 URL 쪽이 실제로 쓰던 DB라 그걸로 바꾼다), 계정·비밀번호는 `DB_*`가 비어 있으면 옮긴다. `DB_PASSWORD`가 끝내 없으면 새로 만든다.
+  - `$`가 든 값은 compose가 변수로 읽지 않게 작은따옴표로 감싼다(값에 `'`도 있으면 큰따옴표에 `$$`로).
+  - 따옴표 없는 값의 `\`, 큰따옴표 안의 `\$`처럼 systemd만의 문법이 있으면 추측하지 않고 멈춘다. 그 키는 손으로 적는다.
+- 컨테이너 MySQL root 비밀번호(`mysql.env`)를 새로 만들고, 이미지를 미리 받고, `preflight.sh`로 점검한다.
+
+`migrate.sh`
+- 서비스를 멈추기 전에 점검하고 이미지를 받는다. 호스트 MySQL이 꺼져 있거나, 이미 옮겼거나(`migrated.ok`), 지난 시도의 컨테이너 DB 볼륨이 남아 있으면 시작하지 않는다. 남은 볼륨은 `--fresh`로 지우고 다시 옮긴다(이미 옮긴 뒤에는 `--fresh`도 거부한다).
+- 호스트 앱 내림 → 컨테이너 DB 띄움 → 덤프 → 복원 → 표마다 행 수 비교 → 호스트 MySQL·Redis 멈춤(메모리 확보) → 앱 배포·응답 확인. 그사이 어디서든 실패하면 컨테이너를 내리고 `tag.env`를 되돌리고 호스트 MySQL·Redis·앱을 다시 켠다. 호스트 DB는 읽기만 한다.
+- 성공하면 호스트 서비스를 부팅 때 안 뜨게 하고, 매일 03:30 백업(`/etc/cron.d/jkymhs-backup`)을 걸고, 옛 인기순 인덱스를 지우고, 백업을 한 번 떠 본다. root crontab에 손으로 건 백업이 이미 있으면 두 번 돌지 않게 지우라고 알려 준다.
+- tmux 안에서 돌린다. 출력은 `backup/migrate-날짜.log`에도 남는다.
+
+`rollback.sh`
+- 컨테이너를 내리고 호스트 MySQL·Redis·앱을 다시 켠다. 호스트 DB는 옮기기 직전 그대로다.
+- `--with-data`: 컨테이너 DB를 호스트 DB에 덮어써서 옮긴 뒤 쌓인 데이터까지 가져간다. 덮어쓰기 전 호스트 DB도 덤프로 남긴다. 이전이 끝난 상태(`migrated.ok`)이고 호스트 앱이 꺼져 있을 때만 한다. 덤프에서 실패하면 앱 컨테이너를 다시 켠다. 컨테이너를 내린 뒤에 실패하면 도커로 다시 돌아가는 명령을 알려 주고, 백업 cron은 호스트 앱이 응답한 뒤에야 지운다.
+
+로컬에서 확인한 것: 호스트 MySQL 대신 띄운 컨테이너에 앱이 만든 실제 스키마(표 31개)와 따옴표·`$`·한글이 든 3,000행을 넣고, 호스트 앱 대신 8080을 잡은 프로세스를 두고 돌렸다.
+- setup: 변환 결과를 compose가 원본과 같은 값으로 읽었고, `$`가 든 비밀번호로 앱이 컨테이너 DB에 붙었다. systemd만의 문법은 멈췄다.
+- migrate: 행 수가 같았고, 멈춘 시간은 약 31초였다. 다시 돌리기·`--fresh`·`--with-data` 거부 조건이 모두 막았다.
+- 실패: 없는 태그로 배포가 실패하자 호스트 MySQL·앱이 다시 켜지고 `tag.env`도 돌아왔다.
+- rollback `--with-data`: 옮긴 뒤 넣은 행이 호스트 DB로 돌아왔다.
+
 ## 바뀌는 것
 
 | | 지금 | 옮긴 뒤 |
