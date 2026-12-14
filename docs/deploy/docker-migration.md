@@ -66,14 +66,14 @@ GHCR 패키지는 처음에 비공개다. 둘 중 하나를 한다.
 
 ### 파일 두기
 
-저장소의 `deploy/` 세 파일을 서버 `/opt/jkymhs/`에 둔다.
+저장소의 `deploy/` 네 파일을 서버 `/opt/jkymhs/`에 둔다.
 
 ```bash
 # 내 PC에서
-scp -P 2222 deploy/compose.prod.yaml deploy/deploy.sh deploy/backup.sh jkymhs:/tmp/
+scp -P 2222 deploy/compose.prod.yaml deploy/deploy.sh deploy/backup.sh deploy/preflight.sh jkymhs:/tmp/
 # 서버에서
-sudo mv /tmp/compose.prod.yaml /tmp/deploy.sh /tmp/backup.sh /opt/jkymhs/
-sudo chmod +x /opt/jkymhs/deploy.sh /opt/jkymhs/backup.sh
+sudo mv /tmp/compose.prod.yaml /tmp/deploy.sh /tmp/backup.sh /tmp/preflight.sh /opt/jkymhs/
+sudo chmod +x /opt/jkymhs/deploy.sh /opt/jkymhs/backup.sh /opt/jkymhs/preflight.sh
 sudo install -d -m 700 /opt/jkymhs/backup   # 덤프를 둘 곳, root만 읽는다
 ```
 
@@ -118,6 +118,17 @@ echo 'TAG=develop' | sudo tee tag.env >/dev/null
 dc() { sudo docker compose -f compose.prod.yaml --env-file /etc/jkymhs/docker.env --env-file /etc/jkymhs/mysql.env --env-file tag.env "$@"; }
 dc pull      # 앱·MySQL·Redis 이미지를 미리 받아 둔다 (서비스 영향 없음)
 ```
+
+### 한 번에 점검하기
+
+위 항목을 `preflight.sh`가 한 번에 본다. 읽기만 하고 아무것도 바꾸지 않으며, 비밀값은 찍지 않고 키 이름만 보여 준다.
+도커 데몬·nesting, 저장 방식, 디스크·메모리, ufw의 8080 규칙과 기본 차단 정책, 지금 jkymhs 서비스 상태, `/opt/jkymhs` 파일과 권한, env 파일(홑 `$`, `SPRING_DATASOURCE_*`, `localhost` 값, `TOUR_IMPORT_CSV_DIR`), compose 설정, GHCR 이미지를 받을 수 있는지, 호스트 DB의 트리거·루틴·이벤트와 테이블 수를 본다.
+
+```bash
+cd /opt/jkymhs && sudo ./preflight.sh
+```
+
+`FAIL`이 0이 될 때까지 고친다. `WARN`은 읽어 보고 괜찮으면 넘어간다.
 
 ## 1. 옮기기 (여기서부터 서비스가 멈춤)
 
