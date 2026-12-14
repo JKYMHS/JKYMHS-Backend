@@ -1,9 +1,8 @@
 name: CI
 
+# PR 검사. develop push는 develop.yml이 테스트하고 이미지를 만든다.
 on:
   pull_request:
-    branches: [develop]
-  push:
     branches: [develop]
 
 concurrency:
