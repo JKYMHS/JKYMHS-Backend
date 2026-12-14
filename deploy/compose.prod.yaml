@@ -1,0 +1,83 @@
+# 운영 서버용: 앱 + MySQL + Redis를 한 compose로 띄운다 (B안).
+# 서버의 /opt/jkymhs/에 이 파일과 deploy.sh·backup.sh를 둔다. 환경변수 파일은 둘이다.
+#   /etc/jkymhs/jkymhs.env  앱 설정 (지금 systemd가 쓰는 파일 그대로)
+#   /etc/jkymhs/mysql.env   MYSQL_ROOT_PASSWORD 한 줄. 앱 컨테이너에는 넘기지 않는다.
+#   docker compose -f compose.prod.yaml --env-file /etc/jkymhs/jkymhs.env --env-file /etc/jkymhs/mysql.env up -d
+# 값에 $가 있으면 compose가 변수로 읽으니 $$로 적는다.
+# 이전 절차는 docs/deploy/docker-migration.md
+
+name: jkymhs
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"   # 디스크가 20GB라 로그를 잘라 둔다
+    max-file: "5"
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Seoul
+      MYSQL_DATABASE: ${DB_NAME:-jkymhs}
+      MYSQL_USER: ${DB_USERNAME:-jkymhs}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD가 env 파일에 있어야 합니다}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD가 mysql.env에 있어야 합니다}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci   # 지금 운영 서버와 같은 값
+      - --innodb-buffer-pool-size=512M
+      - --performance-schema=OFF   # 메모리 200~400MB를 아낀다. 1g 제한을 넘으면 mysqld가 죽는다.
+    volumes:
+      - mysql-data:/var/lib/mysql
+    # 포트를 밖으로 열지 않는다. 앱은 compose 네트워크 안에서 mysql:3306으로 붙는다.
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    mem_limit: 1g
+    logging: *logging
+
+  redis:
+    image: redis:7.4
+    restart: unless-stopped
+    # 인증 코드·로그인 잠금·TourAPI 하루 호출 수 같은 짧은 값만 있다. 재시작해도 남도록 AOF만 켠다.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    mem_limit: 256m
+    logging: *logging
+
+  app:
+    image: ghcr.io/jkymhs/jkymhs-backend:${TAG:-develop}
+    restart: unless-stopped
+    stop_grace_period: 30s   # 도는 중인 배치가 끝날 시간을 준다
+    env_file: ${APP_ENV_FILE:-/etc/jkymhs/jkymhs.env}
+    # env 파일에 localhost로 적혀 있어도 컨테이너 안에서는 서비스 이름으로 붙어야 해서 여기서 덮어쓴다.
+    environment:
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      TZ: Asia/Seoul
+    ports:
+      - "8080:8080"   # Xquare 프록시(10.0.1.10)가 이 포트로 들어온다. 도커가 연 포트는 ufw 규칙을 거치지 않는다.
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    mem_limit: 1600m
+    logging: *logging
+
+volumes:
+  mysql-data:
+  redis-data:

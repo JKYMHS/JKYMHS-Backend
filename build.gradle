@@ -45,6 +45,11 @@ dependencies {
 	testAnnotationProcessor 'org.projectlombok:lombok'
 }
 
+// 운영 이미지(Dockerfile)가 이 이름으로 jar를 찾는다
+tasks.named('bootJar') {
+	archiveFileName = 'app.jar'
+}
+
 tasks.named('test') {
 	useJUnitPlatform {
 		excludeTags 'bench'
