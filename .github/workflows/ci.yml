@@ -1,15 +1,13 @@
 name: CI
 
+# PR 검사. develop push는 develop.yml이 테스트하고 이미지를 만든다.
 on:
   pull_request:
-    branches: [develop]
-  push:
     branches: [develop]
 
 concurrency:
   group: ci-${{ github.ref }}
-  # PR은 새 push가 오면 이전 실행을 취소한다. develop push는 커밋마다 이미지가 남아야 되돌릴 수 있어서 취소하지 않는다.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -35,42 +33,3 @@ jobs:
           name: test-reports
           path: build/reports/tests/test
           retention-days: 7
-
-  # develop에 push되고 테스트가 통과하면 운영 이미지를 만들어 GHCR에 올린다.
-  # 태그: 커밋 앞 7자리(되돌리기용)와 develop(최신). 서버 반영은 서버에서 deploy.sh로 한다.
-  image:
-    needs: test
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-      - uses: gradle/actions/setup-gradle@v4
-      - name: jar 빌드
-        run: ./gradlew bootJar --console=plain
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: 태그 정하기
-        id: tag
-        run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          tags: |
-            ghcr.io/jkymhs/jkymhs-backend:${{ steps.tag.outputs.short }}
-            ghcr.io/jkymhs/jkymhs-backend:develop
-          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max

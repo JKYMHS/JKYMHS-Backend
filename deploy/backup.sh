@@ -6,8 +6,9 @@ umask 077   # 덤프는 root만 읽게
 cd "$(dirname "$0")"
 mkdir -p backup
 file="backup/jkymhs-$(date +%Y%m%d-%H%M).sql.gz"
+trap 'rm -f -- "$file.tmp"' EXIT   # 중간에 실패하면 덜 쓴 임시 파일을 남기지 않는다
 docker compose -f compose.prod.yaml \
-  --env-file "${APP_ENV_FILE:-/etc/jkymhs/jkymhs.env}" \
+  --env-file "${APP_ENV_FILE:-/etc/jkymhs/docker.env}" \
   --env-file "${MYSQL_ENV_FILE:-/etc/jkymhs/mysql.env}" \
   exec -T mysql sh -c \
   'mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction --routines --triggers --events "$MYSQL_DATABASE"' \

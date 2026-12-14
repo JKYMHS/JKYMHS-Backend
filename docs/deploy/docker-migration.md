@@ -17,7 +17,7 @@
 | 앱이 DB에 붙는 주소 | `localhost` | `mysql`, `redis` (compose가 덮어씀) |
 | 배포 | jar 복사 후 `systemctl restart` | `sudo ./deploy.sh <커밋>` |
 | 로그 | `journalctl -u jkymhs` | `docker compose ... logs app` |
-| 환경변수 | `/etc/jkymhs/jkymhs.env` | 같은 파일 + `/etc/jkymhs/mysql.env`(MySQL root 비밀번호, 앱에는 안 넘김) |
+| 환경변수 | `/etc/jkymhs/jkymhs.env` | 복사해서 고친 `/etc/jkymhs/docker.env` + `/etc/jkymhs/mysql.env`(MySQL root 비밀번호, 앱에는 안 넘김). 원본 `jkymhs.env`는 되돌리기용으로 그대로 둔다 |
 
 CI가 develop push마다 이미지를 만들어 두 태그로 올린다: 커밋 앞 7자리(예: `2a4efe4`)와 `develop`.
 
@@ -77,22 +77,25 @@ sudo chmod +x /opt/jkymhs/deploy.sh /opt/jkymhs/backup.sh
 sudo install -d -m 700 /opt/jkymhs/backup   # 덤프를 둘 곳, root만 읽는다
 ```
 
-### env 파일 손보기
+### 도커용 env 파일 만들기
+
+systemd가 쓰는 `/etc/jkymhs/jkymhs.env`는 건드리지 않는다. 옮기는 동안에도 호스트 앱이 그 파일로 뜰 수 있어야 하고, 되돌릴 때도 그대로 쓴다.
+복사본을 만들어 도커에 맞게 고친다.
 
 ```bash
-sudo cp /etc/jkymhs/jkymhs.env /etc/jkymhs/jkymhs.env.before-docker
-sudo nano /etc/jkymhs/jkymhs.env
+sudo install -m 600 /etc/jkymhs/jkymhs.env /etc/jkymhs/docker.env
+sudo nano /etc/jkymhs/docker.env
 ```
 
-- 컨테이너 MySQL의 root 비밀번호는 앱 env 파일이 아니라 따로 둔다(앱 컨테이너에 넘어가지 않게).
+- 컨테이너 MySQL의 root 비밀번호는 `docker.env`가 아니라 따로 둔다(앱 컨테이너에 넘어가지 않게).
   ```bash
   echo 'MYSQL_ROOT_PASSWORD=<새로 정한 긴 값>' | sudo tee /etc/jkymhs/mysql.env >/dev/null
   sudo chmod 600 /etc/jkymhs/mysql.env
   ```
-- compose는 값 안의 `$`를 변수로 읽는다. 비밀번호·키에 `$`가 있으면 `$$`로 바꿔 적는다(systemd는 그대로 읽었다).
+- compose는 값 안의 `$`를 변수로 읽는다. `docker.env`의 비밀번호·키에 `$`가 있으면 `$$`로 바꿔 적는다(원본 `jkymhs.env`는 그대로 둔다).
 - `DB_PASSWORD`가 있는지 확인한다. 컨테이너 MySQL의 앱 계정(`DB_USERNAME`, 기본 `jkymhs`)이 이 비밀번호로 만들어진다.
-  이 값과 `MYSQL_ROOT_PASSWORD`는 볼륨이 비어 있을 때 처음 한 번만 쓰인다. 나중에 바꾸려면 env 파일과 함께 DB 안에서도 `ALTER USER`로 바꾼다.
-- `SPRING_DATASOURCE_URL`이나 `SPRING_DATA_REDIS_HOST`가 있으면 지운다. 이 값이 compose의 `DB_HOST=mysql`보다 우선해서 컨테이너가 호스트 DB를 찾게 된다.
+  이 값과 `MYSQL_ROOT_PASSWORD`는 볼륨이 비어 있을 때 처음 한 번만 쓰인다. 나중에 바꾸려면 `docker.env`·`mysql.env`와 함께 DB 안에서도 `ALTER USER`로 바꾼다.
+- `docker.env`에 `SPRING_DATASOURCE_URL`이나 `SPRING_DATA_REDIS_HOST`가 있으면 지운다. 이 값이 compose의 `DB_HOST=mysql`보다 우선해서 컨테이너가 호스트 DB를 찾게 된다.
 - 다른 값이 `localhost`를 가리키면(예: `MAIL_HOST=localhost`) 컨테이너 안에서는 닿지 않는다. 그런 값은 따로 정리한다.
 - `TOUR_IMPORT_CSV_DIR`가 있으면 compose의 `app`에 그 폴더를 읽기 전용으로 붙여야 한다(`volumes: - /그경로:/그경로:ro`). 비어 있으면 할 일 없다.
 
@@ -103,7 +106,7 @@ sudo nano /etc/jkymhs/jkymhs.env
 ```bash
 cd /opt/jkymhs
 export TAG=develop
-dc() { sudo -E docker compose -f compose.prod.yaml --env-file /etc/jkymhs/jkymhs.env --env-file /etc/jkymhs/mysql.env "$@"; }
+dc() { sudo -E docker compose -f compose.prod.yaml --env-file /etc/jkymhs/docker.env --env-file /etc/jkymhs/mysql.env "$@"; }
 dc pull
 dc up -d mysql redis
 dc ps        # mysql, redis가 healthy인지
@@ -117,7 +120,7 @@ Redis는 비운 채로 시작한다. 들어 있던 값은 인증 코드(5분), �
 ```bash
 cd /opt/jkymhs
 set -o pipefail   # 덤프가 실패하면 그 줄도 실패로 끝나게
-dc() { sudo -E docker compose -f compose.prod.yaml --env-file /etc/jkymhs/jkymhs.env --env-file /etc/jkymhs/mysql.env "$@"; }
+dc() { sudo -E docker compose -f compose.prod.yaml --env-file /etc/jkymhs/docker.env --env-file /etc/jkymhs/mysql.env "$@"; }
 
 # 1) 앱을 내려 쓰기를 멈춘다
 sudo systemctl stop jkymhs
@@ -171,8 +174,10 @@ sudo systemctl disable --now mysql redis-server
 ## 되돌리기
 
 - **새 이미지만 문제일 때:** 이전 커밋 태그로 바꾼다. `sudo ./deploy.sh <이전 커밋 7자리>`
-- **도커 자체를 되돌릴 때 (이전 직후):**
+- **도커 자체를 되돌릴 때 (이전 직후):** 원본 `jkymhs.env`는 손대지 않았으니 그대로 다시 켜면 된다.
   ```bash
+  cd /opt/jkymhs
+  dc() { sudo -E docker compose -f compose.prod.yaml --env-file /etc/jkymhs/docker.env --env-file /etc/jkymhs/mysql.env "$@"; }
   dc stop app
   sudo systemctl enable --now mysql redis-server jkymhs
   ```
@@ -182,7 +187,7 @@ sudo systemctl disable --now mysql redis-server
 
 ```bash
 cd /opt/jkymhs
-dc() { sudo -E docker compose -f compose.prod.yaml --env-file /etc/jkymhs/jkymhs.env --env-file /etc/jkymhs/mysql.env "$@"; }
+dc() { sudo -E docker compose -f compose.prod.yaml --env-file /etc/jkymhs/docker.env --env-file /etc/jkymhs/mysql.env "$@"; }
 sudo ./deploy.sh develop     # 최신 develop 이미지로 바꾸기
 dc ps                        # 상태
 dc logs -f --tail 100 app    # 앱 로그

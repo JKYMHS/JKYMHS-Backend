@@ -1,8 +1,8 @@
 # 운영 서버용: 앱 + MySQL + Redis를 한 compose로 띄운다 (B안).
 # 서버의 /opt/jkymhs/에 이 파일과 deploy.sh·backup.sh를 둔다. 환경변수 파일은 둘이다.
-#   /etc/jkymhs/jkymhs.env  앱 설정 (지금 systemd가 쓰는 파일 그대로)
+#   /etc/jkymhs/docker.env  앱 설정. systemd용 jkymhs.env를 복사해 도커에 맞게 고친 것 (원본은 되돌리기용으로 그대로 둔다)
 #   /etc/jkymhs/mysql.env   MYSQL_ROOT_PASSWORD 한 줄. 앱 컨테이너에는 넘기지 않는다.
-#   docker compose -f compose.prod.yaml --env-file /etc/jkymhs/jkymhs.env --env-file /etc/jkymhs/mysql.env up -d
+#   docker compose -f compose.prod.yaml --env-file /etc/jkymhs/docker.env --env-file /etc/jkymhs/mysql.env up -d
 # 값에 $가 있으면 compose가 변수로 읽으니 $$로 적는다.
 # 이전 절차는 docs/deploy/docker-migration.md
 
@@ -60,7 +60,7 @@ services:
     image: ghcr.io/jkymhs/jkymhs-backend:${TAG:-develop}
     restart: unless-stopped
     stop_grace_period: 30s   # 도는 중인 배치가 끝날 시간을 준다
-    env_file: ${APP_ENV_FILE:-/etc/jkymhs/jkymhs.env}
+    env_file: ${APP_ENV_FILE:-/etc/jkymhs/docker.env}
     # env 파일에 localhost로 적혀 있어도 컨테이너 안에서는 서비스 이름으로 붙어야 해서 여기서 덮어쓴다.
     environment:
       DB_HOST: mysql
