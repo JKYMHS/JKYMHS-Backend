@@ -122,7 +122,7 @@ dc pull      # 앱·MySQL·Redis 이미지를 미리 받아 둔다 (서비스 �
 ### 한 번에 점검하기
 
 위 항목을 `preflight.sh`가 한 번에 본다. 읽기만 하고 아무것도 바꾸지 않으며, 비밀값은 찍지 않고 키 이름만 보여 준다.
-도커·nesting, 저장 방식, 디스크·메모리, ufw의 8080 규칙, `/opt/jkymhs` 파일과 권한, env 파일(홑 `$`, `SPRING_DATASOURCE_*`, `localhost` 값, `TOUR_IMPORT_CSV_DIR`), compose 설정, GHCR 이미지를 받을 수 있는지, 호스트 DB의 트리거·루틴·이벤트를 본다.
+도커 데몬·nesting, 저장 방식, 디스크·메모리, ufw의 8080 규칙과 기본 차단 정책, 지금 jkymhs 서비스 상태, `/opt/jkymhs` 파일과 권한, env 파일(홑 `$`, `SPRING_DATASOURCE_*`, `localhost` 값, `TOUR_IMPORT_CSV_DIR`), compose 설정, GHCR 이미지를 받을 수 있는지, 호스트 DB의 트리거·루틴·이벤트와 테이블 수를 본다.
 
 ```bash
 cd /opt/jkymhs && sudo ./preflight.sh

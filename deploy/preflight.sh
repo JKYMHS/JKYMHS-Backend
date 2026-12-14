@@ -135,7 +135,7 @@ if [ -f "$APP_ENV" ]; then
   ((${#spring[@]})) && fail "compose의 DB_HOST=mysql보다 우선하는 값이 있다. 지운다: ${spring[*]}" || ok "SPRING_DATASOURCE_*·SPRING_DATA_REDIS_* 없음"
   ((${#localish[@]})) && warn "컨테이너 안에서 닿지 않는 localhost 값: ${localish[*]}"
   if [ -z "$(env_get "$APP_ENV" MAIL_HOST)" ]; then warn "MAIL_HOST가 없어 기본값 localhost:1025를 쓴다. 메일을 보낸다면 실제 SMTP 주소를 넣는다"; fi
-  csv=$(env_get "$APP_ENV" TOUR_IMPORT_CSV_DIR)
+  csv=$(env_get "$APP_ENV" TOUR_IMPORT_CSV_DIR); [ "$csv" != / ] && csv="${csv%/}"
   if [ -n "$csv" ]; then
     csv_re=$(printf '%s' "$csv" | sed 's/[][\.*^$/+?(){}|]/\\&/g')
     grep -qE "^[[:space:]]*-[[:space:]]*\"?${csv_re}:" compose.prod.yaml 2>/dev/null && ok "TOUR_IMPORT_CSV_DIR 폴더가 compose에 붙어 있다" \
