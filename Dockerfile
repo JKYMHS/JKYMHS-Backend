@@ -1,5 +1,5 @@
 # 운영 이미지. jar는 밖에서 먼저 만든다: ./gradlew bootJar (build/libs/app.jar)
-# CI(.github/workflows/ci.yml)가 develop push마다 만들어 GHCR에 올린다.
+# CI(.github/workflows/develop.yml)가 develop push마다 만들어 GHCR에 올린다.
 FROM eclipse-temurin:21-jre-noble
 
 # 방문 메일·배치 날짜 계산이 서울 날짜 기준이다. 이미지 기본값은 UTC라 꼭 맞춘다.

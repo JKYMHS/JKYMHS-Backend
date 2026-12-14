@@ -7,7 +7,7 @@ on:
     branches: [develop]
 
 # 커밋마다 이미지가 남아야 그 커밋으로 되돌릴 수 있다. 실행 중인 것도, 기다리는 것도 취소하지 않고
-# 들어온 순서대로 돌린다(기다리는 실행은 100개까지). 순서대로 돌아서 develop 태그가 옛 커밋으로 덮이지 않는다.
+# 들어온 순서대로 돌린다(기다리는 실행은 100개까지).
 concurrency:
   group: develop-image
   queue: max
@@ -60,16 +60,20 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # 커밋 태그는 늘 붙인다. develop 태그는 이 커밋이 지금도 develop 끝일 때만 붙인다
+      # (옛 실행을 다시 돌려도 develop 태그가 옛 커밋으로 돌아가지 않게).
       - name: 태그 정하기
         id: tag
-        run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+        run: |
+          image=ghcr.io/jkymhs/jkymhs-backend
+          tags="$image:${GITHUB_SHA::7}"
+          if [ "$(git ls-remote origin refs/heads/develop | cut -f1)" = "$GITHUB_SHA" ]; then
+            tags="$tags,$image:develop"
+          fi
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         with:
           context: .
           push: true
-          tags: |
-            ghcr.io/jkymhs/jkymhs-backend:${{ steps.tag.outputs.short }}
-            ghcr.io/jkymhs/jkymhs-backend:develop
+          tags: ${{ steps.tag.outputs.tags }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max

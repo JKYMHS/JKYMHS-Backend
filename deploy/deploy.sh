@@ -1,19 +1,23 @@
 #!/usr/bin/env bash
 # 서버에서 앱 이미지를 바꾼다. 사용법: sudo ./deploy.sh [태그]   (태그를 안 주면 develop)
 #   sudo ./deploy.sh 8bcb1e6   → 그 커밋 이미지로 바꾸기 (되돌리기도 같은 방법)
+# 쓴 태그는 tag.env에 남긴다. 나중에 compose를 다시 올려도 그 태그가 유지된다.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-export TAG="${1:-develop}"
+tag="${1:-develop}"
 compose() {
-  docker compose -f compose.prod.yaml \
-    --env-file "${APP_ENV_FILE:-/etc/jkymhs/docker.env}" \
-    --env-file "${MYSQL_ENV_FILE:-/etc/jkymhs/mysql.env}" "$@"
+  local files=(--env-file "${APP_ENV_FILE:-/etc/jkymhs/docker.env}"
+               --env-file "${MYSQL_ENV_FILE:-/etc/jkymhs/mysql.env}")
+  [ -f tag.env ] && files+=(--env-file tag.env)
+  docker compose -f compose.prod.yaml "${files[@]}" "$@"
 }
 
-compose pull app
+# 이미지를 먼저 받아 본다. 실패하면 tag.env를 바꾸지 않고 끝난다.
+TAG="$tag" compose pull app
+echo "TAG=$tag" > tag.env
 compose up -d
-echo "배포한 태그: $TAG"
+echo "배포한 태그: $tag"
 
 # 앱이 HTTP로 응답할 때까지 최대 2분 기다린다 (목록 API는 파라미터 없이 400을 준다)
 deadline=$((SECONDS + 120))

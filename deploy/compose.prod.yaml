@@ -2,7 +2,8 @@
 # 서버의 /opt/jkymhs/에 이 파일과 deploy.sh·backup.sh를 둔다. 환경변수 파일은 둘이다.
 #   /etc/jkymhs/docker.env  앱 설정. systemd용 jkymhs.env를 복사해 도커에 맞게 고친 것 (원본은 되돌리기용으로 그대로 둔다)
 #   /etc/jkymhs/mysql.env   MYSQL_ROOT_PASSWORD 한 줄. 앱 컨테이너에는 넘기지 않는다.
-#   docker compose -f compose.prod.yaml --env-file /etc/jkymhs/docker.env --env-file /etc/jkymhs/mysql.env up -d
+#   /opt/jkymhs/tag.env     TAG=<지금 쓰는 이미지 태그>. deploy.sh가 쓴다.
+#   docker compose -f compose.prod.yaml --env-file /etc/jkymhs/docker.env --env-file /etc/jkymhs/mysql.env --env-file tag.env up -d
 # 값에 $가 있으면 compose가 변수로 읽으니 $$로 적는다.
 # 이전 절차는 docs/deploy/docker-migration.md
 
@@ -70,6 +71,8 @@ services:
       TZ: Asia/Seoul
     ports:
       - "8080:8080"   # Xquare 프록시(10.0.1.10)가 이 포트로 들어온다. 도커가 연 포트는 ufw 규칙을 거치지 않는다.
+    # depends_on은 compose up 할 때만 지켜진다. 서버가 재부팅되면 도커가 순서 없이 띄우므로
+    # 앱이 DB보다 먼저 뜨면 한 번 실패하고 restart 정책으로 다시 뜬다.
     depends_on:
       mysql:
         condition: service_healthy

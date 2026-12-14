@@ -47,7 +47,7 @@ free -h
 ```
 
 전체 메모리 4GB를 컨테이너 제한으로 나눠 둔다: MySQL 1GB, Redis 256MB, 앱 1.6GB.
-이전하는 동안에는 호스트 MySQL과 컨테이너 MySQL이 함께 떠 있지만, 호스트 앱은 내려가 있어서 버틴다.
+컨테이너 MySQL·Redis는 호스트 앱을 내린 뒤(1단계)에 띄운다. 그래야 호스트 MySQL과 컨테이너 MySQL이 함께 떠 있는 동안에도 메모리가 버틴다.
 LXC 안에서는 도커가 메모리 제한을 못 거는 경우가 있다. 컨테이너를 띄운 뒤 `sudo docker stats --no-stream`의 LIMIT 칸이 1GiB·256MiB·1.6GiB로 보이는지 확인한다.
 
 ### 8080 포트
@@ -99,17 +99,24 @@ sudo nano /etc/jkymhs/docker.env
 - 다른 값이 `localhost`를 가리키면(예: `MAIL_HOST=localhost`) 컨테이너 안에서는 닿지 않는다. 그런 값은 따로 정리한다.
 - `TOUR_IMPORT_CSV_DIR`가 있으면 compose의 `app`에 그 폴더를 읽기 전용으로 붙여야 한다(`volumes: - /그경로:/그경로:ro`). 비어 있으면 할 일 없다.
 
-### 이미지 미리 받고 DB 컨테이너 먼저 띄우기
+### 트리거·이벤트가 있는지
 
-컨테이너 MySQL·Redis는 포트를 밖으로 열지 않아서, 호스트 MySQL·Redis와 부딪히지 않고 같이 떠 있을 수 있다.
+덤프에 들어간 트리거·루틴·이벤트는 만든 계정(`DEFINER`)이 `jkymhs@localhost`로 적혀 있는데, 컨테이너의 앱 계정은 `jkymhs@%`라 옮긴 뒤 실행할 때 실패한다.
+JPA가 만든 스키마라 없을 가능성이 크지만 확인한다. 셋 다 0이면 할 일 없다.
+
+```bash
+sudo mysql -N -e "select (select count(*) from information_schema.triggers where trigger_schema='jkymhs'), (select count(*) from information_schema.routines where routine_schema='jkymhs'), (select count(*) from information_schema.events where event_schema='jkymhs')"
+```
+
+### 이미지 미리 받기
+
+`tag.env`는 지금 쓰는 이미지 태그를 적어 두는 파일이다. 처음엔 `develop`으로 두고, 그다음부터는 `deploy.sh`가 고쳐 쓴다.
 
 ```bash
 cd /opt/jkymhs
-export TAG=develop
-dc() { sudo -E docker compose -f compose.prod.yaml --env-file /etc/jkymhs/docker.env --env-file /etc/jkymhs/mysql.env "$@"; }
-dc pull
-dc up -d mysql redis
-dc ps        # mysql, redis가 healthy인지
+echo 'TAG=develop' | sudo tee tag.env >/dev/null
+dc() { sudo docker compose -f compose.prod.yaml --env-file /etc/jkymhs/docker.env --env-file /etc/jkymhs/mysql.env --env-file tag.env "$@"; }
+dc pull      # 앱·MySQL·Redis 이미지를 미리 받아 둔다 (서비스 영향 없음)
 ```
 
 ## 1. 옮기기 (여기서부터 서비스가 멈춤)
@@ -120,10 +127,12 @@ Redis는 비운 채로 시작한다. 들어 있던 값은 인증 코드(5분), �
 ```bash
 cd /opt/jkymhs
 set -o pipefail   # 덤프가 실패하면 그 줄도 실패로 끝나게
-dc() { sudo -E docker compose -f compose.prod.yaml --env-file /etc/jkymhs/docker.env --env-file /etc/jkymhs/mysql.env "$@"; }
+dc() { sudo docker compose -f compose.prod.yaml --env-file /etc/jkymhs/docker.env --env-file /etc/jkymhs/mysql.env --env-file tag.env "$@"; }
 
-# 1) 앱을 내려 쓰기를 멈춘다
+# 1) 앱을 내려 쓰기를 멈추고, 컨테이너 MySQL·Redis를 띄운다
+#    (포트를 밖으로 열지 않아서 호스트 MySQL·Redis와 부딪히지 않는다)
 sudo systemctl stop jkymhs
+dc up -d --wait mysql redis   # 둘 다 healthy가 될 때까지 기다린다 (MySQL 첫 초기화에 30초쯤)
 
 # 2) 호스트 DB 덤프 (root는 auth_socket이라 sudo로 바로 들어간다)
 f=/opt/jkymhs/backup/host-$(date +%Y%m%d-%H%M).sql.gz
@@ -135,7 +144,7 @@ sudo gunzip -t "$f" && sudo ls -lh "$f"   # 깨지지 않았는지, 크기가 �
 sudo gunzip -c "$f" | dc exec -T mysql sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"' && echo "복원 성공"
 ```
 
-"덤프 성공"·"복원 성공"이 안 찍히면 다음 단계로 가지 말고, `sudo systemctl start jkymhs`로 앱을 다시 올린 뒤 원인을 본다.
+"덤프 성공"·"복원 성공"이 안 찍히면 다음 단계로 가지 말고, `dc stop`으로 컨테이너를 내리고 `sudo systemctl start jkymhs`로 호스트 앱을 다시 올린 뒤 원인을 본다. 호스트 쪽 파일은 하나도 바뀌지 않았다.
 
 ### 행 수 비교
 
@@ -177,17 +186,20 @@ sudo systemctl disable --now mysql redis-server
 - **도커 자체를 되돌릴 때 (이전 직후):** 원본 `jkymhs.env`는 손대지 않았으니 그대로 다시 켜면 된다.
   ```bash
   cd /opt/jkymhs
-  dc() { sudo -E docker compose -f compose.prod.yaml --env-file /etc/jkymhs/docker.env --env-file /etc/jkymhs/mysql.env "$@"; }
-  dc stop app
+  dc() { sudo docker compose -f compose.prod.yaml --env-file /etc/jkymhs/docker.env --env-file /etc/jkymhs/mysql.env --env-file tag.env "$@"; }
+  dc stop        # 앱·MySQL·Redis 컨테이너를 모두 내린다 (MySQL 1GB를 비워야 호스트 MySQL이 뜬다)
   sudo systemctl enable --now mysql redis-server jkymhs
   ```
   옮긴 뒤 컨테이너 DB에 새로 쌓인 데이터는 호스트 DB에 없다. 며칠 지난 뒤라면 컨테이너 DB를 덤프해서 호스트로 복원한 다음 되돌린다.
 
 ## 평소에 쓰는 명령
 
+`sudo ./deploy.sh <태그>`가 쓴 태그는 `tag.env`에 남는다. 그 뒤에 `dc up -d`를 다시 해도 그 태그가 유지된다.
+서버가 재부팅되면 도커가 컨테이너를 순서 없이 다시 띄운다. 앱이 DB보다 먼저 뜨면 한 번 실패하고 곧 다시 뜬다.
+
 ```bash
 cd /opt/jkymhs
-dc() { sudo -E docker compose -f compose.prod.yaml --env-file /etc/jkymhs/docker.env --env-file /etc/jkymhs/mysql.env "$@"; }
+dc() { sudo docker compose -f compose.prod.yaml --env-file /etc/jkymhs/docker.env --env-file /etc/jkymhs/mysql.env --env-file tag.env "$@"; }
 sudo ./deploy.sh develop     # 최신 develop 이미지로 바꾸기
 dc ps                        # 상태
 dc logs -f --tail 100 app    # 앱 로그
