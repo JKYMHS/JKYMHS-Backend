@@ -206,6 +206,34 @@ class ContentServiceTest extends IntegrationTestSupport {
                 .isInstanceOf(CustomException.class);
     }
 
+    @Test
+    @DisplayName("소개글 없이 상세를 반영하면 저장된 소개글은 그대로 두고, 새벽 배치의 소개글 대상에 계속 남는다")
+    void applyDetailWithoutCommon() {
+        load(attraction(1L, "경복궁", "11", "110"));
+        jdbcTemplate.update("INSERT INTO content_details (content_id, overview, homepage) VALUES (1, '옛 소개', 'https://old.test')");
+
+        contentService.applyDetail(1L, TourDetail.withoutCommon(null, List.of("a.jpg"), null));
+
+        assertThat(jdbcTemplate.queryForMap("SELECT overview, homepage, overview_fetched_at FROM content_details WHERE content_id = 1"))
+                .containsEntry("overview", "옛 소개")
+                .containsEntry("homepage", "https://old.test")
+                .containsEntry("overview_fetched_at", null);
+        assertThat(jdbcTemplate.queryForObject("SELECT fetched_at FROM content_details WHERE content_id = 1",
+                LocalDateTime.class)).isNotNull();
+        assertThat(jdbcTemplate.queryForList("SELECT image_url FROM content_images WHERE content_id = 1", String.class))
+                .containsExactly("a.jpg");
+        assertThat(contentService.findOverviewTargets(10, LocalDateTime.of(2000, 1, 1, 0, 0))).containsExactly(1L);
+    }
+
+    @Test
+    @DisplayName("소개글을 아직 못 받은 장소 중에서는 상세를 열어 본 장소를 먼저 고른다")
+    void overviewTargetsPreferViewedPlaces() {
+        load(attraction(1L, "경복궁", "11", "110"), attraction(2L, "덕수궁", "11", "110"));
+        contentService.applyDetail(2L, TourDetail.withoutCommon(null, List.of(), null));
+
+        assertThat(contentService.findOverviewTargets(10, LocalDateTime.of(2000, 1, 1, 0, 0))).containsExactly(2L, 1L);
+    }
+
     private void load(ContentSource... sources) {
         contentService.upsert(List.of(sources), contentService.loadContext());
     }
