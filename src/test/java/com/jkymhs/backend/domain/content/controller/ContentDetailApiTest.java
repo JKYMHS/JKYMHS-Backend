@@ -15,6 +15,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.AopTestUtils;
@@ -40,6 +41,7 @@ import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.queryParam;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -227,6 +229,46 @@ class ContentDetailApiTest extends ClockTestSupport {
                 .andExpect(jsonPath("$.images").value(contains("https://img.test/old.jpg")))
                 .andExpect(jsonPath("$.detailAvailable").value(true));
         tourApi.verify();
+    }
+
+    @Test
+    @DisplayName("소개글 호출만 한도 초과(429)면 운영 정보·사진은 받아 저장하고, 배치가 받은 소개글은 그대로 둔다")
+    void commonQuotaExceededFetchesTheRest() throws Exception {
+        LocalDateTime overviewAt = NOW.minusDays(1);
+        jdbcTemplate.update("INSERT INTO content_details (content_id, overview, overview_fetched_at) VALUES (1, '배치 소개', ?)",
+                overviewAt);
+        tourApi.expect(requestTo(startsWith(BASE_URL + "/detailCommon2"))).andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+        expect("detailIntro2", page(item("usetime", "10:00~17:00")));
+        expect("detailImage2", page(item("originimgurl", "https://img.test/1.jpg")));
+        expect("detailPetTour2", page(item("acmpyTypeCd", "동반불가")));
+
+        mockMvc.perform(get("/api/contents/1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.overview").value("배치 소개"))
+                .andExpect(jsonPath("$.openTime").value("10:00"))
+                .andExpect(jsonPath("$.images").value(contains("https://img.test/1.jpg")))
+                .andExpect(jsonPath("$.petAllowed").value(false))
+                .andExpect(jsonPath("$.detailAvailable").value(true))
+                .andExpect(jsonPath("$.isStale").value(false));
+        tourApi.verify();
+        assertThat(jdbcTemplate.queryForObject("SELECT fetched_at FROM content_details WHERE content_id = 1",
+                LocalDateTime.class)).isEqualTo(NOW);
+        assertThat(jdbcTemplate.queryForObject("SELECT overview_fetched_at FROM content_details WHERE content_id = 1",
+                LocalDateTime.class)).isEqualTo(overviewAt);
+    }
+
+    @Test
+    @DisplayName("소개글과 운영 정보가 모두 한도 초과면 아무것도 저장하지 않아 다음에 다시 받는다")
+    void commonAndIntroQuotaExceeded() throws Exception {
+        tourApi.expect(requestTo(startsWith(BASE_URL + "/detailCommon2"))).andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+        tourApi.expect(requestTo(startsWith(BASE_URL + "/detailIntro2"))).andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+
+        mockMvc.perform(get("/api/contents/1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.detailAvailable").value(false));
+        tourApi.verify();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM content_details WHERE content_id = 1", Integer.class))
+                .isZero();
     }
 
     @Test

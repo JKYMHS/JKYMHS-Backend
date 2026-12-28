@@ -3,6 +3,7 @@ package com.jkymhs.backend.domain.content.service;
 import com.jkymhs.backend.domain.content.client.TourApiClient;
 import com.jkymhs.backend.domain.content.client.TourApiException;
 import com.jkymhs.backend.domain.content.client.TourApiItems;
+import com.jkymhs.backend.domain.content.client.TourApiQuotaExceededException;
 import com.jkymhs.backend.domain.content.dto.response.ContentDetailResponse;
 import com.jkymhs.backend.domain.content.dto.response.ContentItemResponse;
 import com.jkymhs.backend.domain.content.entity.Content;
@@ -119,6 +120,15 @@ public class ContentDetailService {
         Map<String, String> common;
         try {
             common = tourApiClient.detailCommon(id);
+        } catch (TourApiQuotaExceededException e) {
+            // TourAPI 한도는 기능마다 따로다. 새벽 배치가 소개글 한도를 다 써도 운영 정보·사진은 받을 수 있다
+            // (앱 자체 하루 호출 수 한도에 걸린 경우는 아래 호출도 바로 같은 예외로 끝나 아무것도 저장하지 않는다)
+            log.warn("TourAPI detailCommon2 quota exceeded for {}, fetching the rest: {}", id, e.getMessage());
+            Extras extras = fetchExtras(content);
+            if (extras.intro() == null && extras.imageUrls() == null) {
+                return null;
+            }
+            return TourDetail.withoutCommon(extras.intro(), extras.imageUrls(), extras.petAllowed());
         } catch (TourApiException e) {
             log.warn("TourAPI detailCommon2 failed for {}: {}", id, e.getMessage());
             return null;
@@ -127,6 +137,14 @@ public class ContentDetailService {
             log.warn("TourAPI detailCommon2 returned no item for {}", id);
             return null;
         }
+        Extras extras = fetchExtras(content);
+        return new TourDetail(common.get("overview"), common.get("homepage"), extras.intro(), extras.imageUrls(),
+                extras.petAllowed());
+    }
+
+    // 하나가 실패하면 거기서 멈추고 받은 데까지만 돌려준다 (못 받은 값은 null)
+    private Extras fetchExtras(Content content) {
+        long id = content.getId();
         TourIntro intro = null;
         List<String> imageUrls = null;
         Boolean petAllowed = null;
@@ -144,7 +162,10 @@ public class ContentDetailService {
         } catch (TourApiException e) {
             log.warn("TourAPI detail partially failed for {}: {}", id, e.getMessage());
         }
-        return new TourDetail(common.get("overview"), common.get("homepage"), intro, imageUrls, petAllowed);
+        return new Extras(intro, imageUrls, petAllowed);
+    }
+
+    private record Extras(TourIntro intro, List<String> imageUrls, Boolean petAllowed) {
     }
 
     private void releaseLock(String key, String token) {

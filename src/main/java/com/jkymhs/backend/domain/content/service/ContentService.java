@@ -86,6 +86,14 @@ public class ContentService {
                 overview_fetched_at = new.overview_fetched_at
             """;
 
+    // 소개글을 못 받고 운영 정보·사진만 받았을 때: 소개글·소개글 받은 시각은 그대로 두고 상세 갱신 시각만 남긴다.
+    // 소개글은 새벽 배치가 overview_fetched_at 기준으로 다시 받는다
+    private static final String TOUCH_DETAIL_SQL = """
+            INSERT INTO content_details (content_id, fetched_at)
+            VALUES (?, ?) AS new
+            ON DUPLICATE KEY UPDATE fetched_at = new.fetched_at
+            """;
+
     // 동기화 배치는 소개글만 받는다. fetched_at(상세 전체 갱신 시각)은 그대로 둬서 상세 화면이 사진 등을 계속 받게 한다
     private static final String UPSERT_OVERVIEW_SQL = """
             INSERT INTO content_details (content_id, overview, homepage, overview_fetched_at)
@@ -170,13 +178,14 @@ public class ContentService {
         if (limit <= 0) {
             return List.of();
         }
+        // fetched_at은 소개글 없이 운영 정보·사진만 받았을 때도 채워지니 기준으로 쓰지 않는다.
+        // 소개글을 아직 못 받은 장소 중에서는 사용자가 상세를 열어 본 장소(fetched_at 있음)를 먼저 받는다
         return jdbcTemplate.queryForList("""
                         SELECT c.id FROM contents c
                         LEFT JOIN content_details d ON d.content_id = c.id
                         WHERE c.is_deleted = 0
-                          AND (COALESCE(d.overview_fetched_at, d.fetched_at) IS NULL
-                               OR COALESCE(d.overview_fetched_at, d.fetched_at) < ?)
-                        ORDER BY COALESCE(d.overview_fetched_at, d.fetched_at), c.id
+                          AND (d.overview_fetched_at IS NULL OR d.overview_fetched_at < ?)
+                        ORDER BY d.overview_fetched_at, (d.fetched_at IS NULL), c.id
                         LIMIT ?
                         """, Long.class, before, limit);
     }
@@ -348,8 +357,12 @@ public class ContentService {
             throw new CustomException(ErrorCode.RESOURCE_NOT_FOUND, NOT_FOUND_MESSAGE, "존재하지 않는 콘텐츠: " + id);
         }
         LocalDateTime now = LocalDateTime.now(clock);
-        jdbcTemplate.update(UPSERT_COMMON_DETAIL_SQL, id, blankToNull(detail.overview()),
-                cut(blankToNull(detail.homepage()), 500), now, now);
+        if (detail.commonFetched()) {
+            jdbcTemplate.update(UPSERT_COMMON_DETAIL_SQL, id, blankToNull(detail.overview()),
+                    cut(blankToNull(detail.homepage()), 500), now, now);
+        } else {
+            jdbcTemplate.update(TOUCH_DETAIL_SQL, id, now);
+        }
         if (detail.intro() != null) {
             applyIntro(id, detail.intro());
         }
