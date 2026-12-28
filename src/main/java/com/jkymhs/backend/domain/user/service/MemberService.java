@@ -40,7 +40,8 @@ public class MemberService {
 
     @Transactional
     public MemberMeResponse changeNickname(Long userId, String nickname) {
-        User user = userService.getById(userId);
+        // 회원 수정은 모든 칸을 다시 쓴다. 잠그지 않으면 겹친 비밀번호 변경을 옛 값으로 덮을 수 있다
+        User user = userService.getByIdForUpdate(userId);
         user.changeNickname(nickname);
         return MemberMeResponse.from(user);
     }
