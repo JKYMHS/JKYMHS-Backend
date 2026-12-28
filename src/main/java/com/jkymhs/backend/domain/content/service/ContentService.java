@@ -113,6 +113,7 @@ public class ContentService {
     private final RegionService regionService;
     private final CategoryService categoryService;
     private final JdbcTemplate jdbcTemplate;
+    private final ContentDetailProperties detailProperties;
     private final NamedParameterJdbcTemplate namedJdbcTemplate;
     private final Clock clock;
 
@@ -357,11 +358,14 @@ public class ContentService {
             throw new CustomException(ErrorCode.RESOURCE_NOT_FOUND, NOT_FOUND_MESSAGE, "존재하지 않는 콘텐츠: " + id);
         }
         LocalDateTime now = LocalDateTime.now(clock);
+        // 일부를 못 받았으면 7일이 아니라 partial-refresh-after 뒤에 다시 받도록 갱신 시각을 그만큼 앞당겨 적는다
+        LocalDateTime fetchedAt = detail.complete() ? now
+                : now.minus(detailProperties.refreshAfter()).plus(detailProperties.partialRefreshAfter());
         if (detail.commonFetched()) {
             jdbcTemplate.update(UPSERT_COMMON_DETAIL_SQL, id, blankToNull(detail.overview()),
-                    cut(blankToNull(detail.homepage()), 500), now, now);
+                    cut(blankToNull(detail.homepage()), 500), fetchedAt, now);
         } else {
-            jdbcTemplate.update(TOUCH_DETAIL_SQL, id, now);
+            jdbcTemplate.update(TOUCH_DETAIL_SQL, id, fetchedAt);
         }
         if (detail.intro() != null) {
             applyIntro(id, detail.intro());

@@ -232,6 +232,34 @@ class ContentDetailApiTest extends ClockTestSupport {
     }
 
     @Test
+    @DisplayName("일부를 못 받은 상세는 1시간 동안은 다시 부르지 않고, 1시간이 지나면 다시 받아 채운다")
+    void partialFailureIsRetriedSoon() throws Exception {
+        expect("detailCommon2", page(item("contentid", "1", "overview", "새 소개")));
+        tourApi.expect(ExpectedCount.times(3), requestTo(startsWith(BASE_URL + "/detailIntro2")))
+                .andRespond(withServerError());
+        expect("detailCommon2", page(item("contentid", "1", "overview", "새 소개")));
+        expect("detailIntro2", page(item("usetime", "10:00~17:00")));
+        expect("detailImage2", page(item("originimgurl", "https://img.test/1.jpg")));
+        expect("detailPetTour2", page(item("acmpyTypeCd", "동반불가")));
+
+        mockMvc.perform(get("/api/contents/1"))
+                .andExpect(jsonPath("$.overview").value("새 소개"))
+                .andExpect(jsonPath("$.images").value(empty()))
+                .andExpect(jsonPath("$.detailAvailable").value(true));
+        clock.setNow(NOW.plusMinutes(59));
+        mockMvc.perform(get("/api/contents/1")).andExpect(jsonPath("$.images").value(empty()));
+
+        clock.setNow(NOW.plusHours(1));
+        mockMvc.perform(get("/api/contents/1"))
+                .andExpect(jsonPath("$.openTime").value("10:00"))
+                .andExpect(jsonPath("$.images").value(contains("https://img.test/1.jpg")))
+                .andExpect(jsonPath("$.isStale").value(false));
+        tourApi.verify();
+        assertThat(jdbcTemplate.queryForObject("SELECT fetched_at FROM content_details WHERE content_id = 1",
+                LocalDateTime.class)).isEqualTo(NOW.plusHours(1));
+    }
+
+    @Test
     @DisplayName("소개글 호출만 한도 초과(429)면 운영 정보·사진은 받아 저장하고, 배치가 받은 소개글은 그대로 둔다")
     void commonQuotaExceededFetchesTheRest() throws Exception {
         LocalDateTime overviewAt = NOW.minusDays(1);

@@ -95,6 +95,7 @@ explore:
 
 content-detail:
   refresh-after: 7d
+  partial-refresh-after: 1h
   lock-ttl: 10s
 
 popularity:
