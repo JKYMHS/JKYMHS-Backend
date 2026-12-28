@@ -16,8 +16,7 @@ import com.jkymhs.backend.domain.wish.dto.response.WishToggleResponse;
 import com.jkymhs.backend.domain.wish.entity.Wish;
 import com.jkymhs.backend.domain.wish.repository.ContentWishCount;
 import com.jkymhs.backend.domain.wish.repository.WishRepository;
-import com.jkymhs.backend.global.event.BehaviorSignalEvent;
-import com.jkymhs.backend.global.event.BehaviorSignalType;
+import com.jkymhs.backend.global.event.WishChangedEvent;
 import com.jkymhs.backend.global.exception.CustomException;
 import com.jkymhs.backend.global.exception.ErrorCode;
 import com.jkymhs.backend.global.pagination.CursorCodec;
@@ -36,6 +35,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -65,7 +65,7 @@ public class WishService {
             return new WishToggleResponse(contentId, true, content.wishCount());
         }
         contentService.adjustWishCount(contentId, 1);
-        eventPublisher.publishEvent(new BehaviorSignalEvent(userId, contentId, BehaviorSignalType.WISH, null, null, now));
+        eventPublisher.publishEvent(new WishChangedEvent(userId, contentId));
         return new WishToggleResponse(contentId, true, content.wishCount() + 1);
     }
 
@@ -80,6 +80,7 @@ public class WishService {
             return new WishToggleResponse(contentId, false, content.wishCount());
         }
         contentService.adjustWishCount(contentId, -1);
+        eventPublisher.publishEvent(new WishChangedEvent(userId, contentId));
         return new WishToggleResponse(contentId, false, Math.max(content.wishCount() - 1, 0));
     }
 
@@ -127,6 +128,10 @@ public class WishService {
 
     public Set<Long> findWishedContentIds(Long userId, Collection<Long> contentIds) {
         return wishRepository.findContentIds(userId, contentIds);
+    }
+
+    public Optional<LocalDateTime> findWishedAt(Long userId, Long contentId) {
+        return wishRepository.findByUserIdAndContentId(userId, contentId).map(Wish::getCreatedAt);
     }
 
     public long countByUser(Long userId) {

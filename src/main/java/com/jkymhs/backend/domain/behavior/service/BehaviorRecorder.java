@@ -8,9 +8,11 @@ import com.jkymhs.backend.domain.content.service.ContentService;
 import com.jkymhs.backend.domain.content.service.ContentSnapshot;
 import com.jkymhs.backend.domain.user.entity.ConsentType;
 import com.jkymhs.backend.domain.user.service.UserConsentService;
+import com.jkymhs.backend.domain.wish.service.WishService;
 import com.jkymhs.backend.global.event.BehaviorSignalEvent;
 import com.jkymhs.backend.global.event.BehaviorSignalType;
 import com.jkymhs.backend.global.event.ScheduleSaveSignalEvent;
+import com.jkymhs.backend.global.event.WishChangedEvent;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -35,6 +37,7 @@ public class BehaviorRecorder {
     private final PreferenceProfileService preferenceProfileService;
     private final UserConsentService userConsentService;
     private final ContentService contentService;
+    private final WishService wishService;
     private final JdbcTemplate jdbcTemplate;
     private final Clock clock;
 
@@ -104,6 +107,27 @@ public class BehaviorRecorder {
         if (event.companion() != null) {
             preferenceProfileService.recompute(event.userId(), event.companion());
         }
+    }
+
+    /**
+     * 찜 행동을 지금 찜 상태에 맞춘다: 찜했으면 WISH 하나, 풀었으면 없음. 찜을 되풀이해도 점수가 쌓이지 않는다.
+     * 같은 회원의 추가·해제 이벤트가 동시에 처리돼도 마지막 상태가 남도록 회원 행을 먼저 잠그고 찜을 읽는다.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void syncWish(WishChangedEvent event) {
+        Long userId = event.userId();
+        Long contentId = event.contentId();
+        if (jdbcTemplate.queryForList("SELECT id FROM users WHERE id = ? FOR UPDATE", Long.class, userId).isEmpty()
+                || !userConsentService.isAgreed(userId, ConsentType.BEHAVIOR_DATA)) {
+            return;
+        }
+        behaviorEventRepository.deleteAllByUserIdAndContentIdAndEventType(userId, contentId, BehaviorSignalType.WISH);
+        wishService.findWishedAt(userId, contentId).ifPresent(wishedAt -> {
+            ContentSnapshot content = contentService.findSnapshots(List.of(contentId)).get(contentId);
+            behaviorEventRepository.save(BehaviorEvent.create(userId, contentId, content == null ? null : content.lcls2(),
+                    BehaviorSignalType.WISH, null, null, wishedAt));
+        });
+        preferenceProfileService.recompute(userId, PreferenceProfileService.COMMON);
     }
 
     private static String rows(String row, int count) {
