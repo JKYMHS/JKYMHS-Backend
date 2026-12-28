@@ -14,8 +14,8 @@ import com.jkymhs.backend.domain.trip.repository.TripRepository;
 import com.jkymhs.backend.domain.trip.repository.VisitReviewRepository;
 import com.jkymhs.backend.domain.user.entity.ConsentType;
 import com.jkymhs.backend.domain.user.service.UserConsentService;
-import com.jkymhs.backend.global.event.BehaviorSignalEvent;
 import com.jkymhs.backend.global.event.BehaviorSignalType;
+import com.jkymhs.backend.global.event.VisitCheckSignalEvent;
 import com.jkymhs.backend.global.exception.CustomException;
 import com.jkymhs.backend.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -130,7 +130,7 @@ public class VisitCheckService {
         }
 
         Map<Long, VisitReview> reviews = reviews(items);
-        LocalDateTime now = LocalDateTime.now(clock);
+        List<VisitCheckSignalEvent.Signal> signals = new ArrayList<>();
         for (VisitCheckSaveRequest.Item answer : request.items()) {
             Integer rating = answer.visited() ? answer.rating() : null;
             VisitReview review = reviews.get(answer.itemId());
@@ -140,9 +140,12 @@ public class VisitCheckService {
             }
             reviews.put(answer.itemId(), visitReviewRepository.save(
                     VisitReview.create(userId, answer.itemId(), answer.visited(), rating)));
-            signalType(answer.visited(), rating).ifPresent(type -> eventPublisher.publishEvent(new BehaviorSignalEvent(
-                    userId, itemsById.get(answer.itemId()).getContentId(), type, trip.getCompanion().code(),
-                    trip.getId(), now)));
+            signalType(answer.visited(), rating).ifPresent(type -> signals.add(new VisitCheckSignalEvent.Signal(
+                    itemsById.get(answer.itemId()).getContentId(), type)));
+        }
+        if (!signals.isEmpty()) {
+            eventPublisher.publishEvent(new VisitCheckSignalEvent(userId, signals, trip.getCompanion().code(),
+                    trip.getId(), LocalDateTime.now(clock)));
         }
 
         if (reviews.size() >= items.size()) {

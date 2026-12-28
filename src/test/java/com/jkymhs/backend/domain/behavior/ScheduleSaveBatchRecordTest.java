@@ -9,6 +9,7 @@ import com.jkymhs.backend.domain.wish.BehaviorTestSupport;
 import com.jkymhs.backend.global.event.BehaviorSignalEvent;
 import com.jkymhs.backend.global.event.BehaviorSignalType;
 import com.jkymhs.backend.global.event.ScheduleSaveSignalEvent;
+import com.jkymhs.backend.global.event.VisitCheckSignalEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -107,6 +108,30 @@ class ScheduleSaveBatchRecordTest extends BehaviorTestSupport {
 
         assertThat(behaviorEvents(batch)).isEqualTo(behaviorEvents(perPlace));
         assertThat(profiles(batch)).isEqualTo(profiles(perPlace)).allMatch(row -> row.startsWith("common\t"));
+    }
+
+    @Test
+    @DisplayName("방문 확인 묶음 기록도 장소마다 만족도별로 기록한 것과 행동·프로필이 같다")
+    void visitCheckSameAsPerPlace() {
+        User perPlace = saveUser(true);
+        User batch = saveUser(true);
+        seedHistory(perPlace);
+        seedHistory(batch);
+        List<VisitCheckSignalEvent.Signal> signals = List.of(
+                new VisitCheckSignalEvent.Signal(1L, BehaviorSignalType.VISIT_SATISFIED),
+                new VisitCheckSignalEvent.Signal(2L, BehaviorSignalType.VISIT_NEUTRAL),
+                new VisitCheckSignalEvent.Signal(4L, BehaviorSignalType.VISIT_UNSATISFIED),
+                new VisitCheckSignalEvent.Signal(999L, BehaviorSignalType.VISIT_SATISFIED));
+
+        for (VisitCheckSignalEvent.Signal signal : signals) {
+            behaviorRecorder.record(new BehaviorSignalEvent(perPlace.getId(), signal.contentId(), signal.type(),
+                    "kids", TRIP_ID, NOW));
+        }
+        eventPublisher.publishEvent(new VisitCheckSignalEvent(batch.getId(), signals, "kids", TRIP_ID, NOW));
+
+        assertThat(behaviorEvents(batch)).hasSize(signals.size() + 4).isEqualTo(behaviorEvents(perPlace));
+        assertThat(profiles(batch)).isNotEmpty().isEqualTo(profiles(perPlace));
+        assertThat(saveLogs(batch)).isEqualTo(saveLogs(perPlace));
     }
 
     @Test

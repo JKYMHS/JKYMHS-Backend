@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 public interface WishRepository extends JpaRepository<Wish, Long> {
@@ -20,6 +21,8 @@ public interface WishRepository extends JpaRepository<Wish, Long> {
     @Modifying
     @Query("delete from Wish w where w.userId = :userId and w.contentId = :contentId")
     int deleteByUserIdAndContentId(@Param("userId") Long userId, @Param("contentId") Long contentId);
+
+    Optional<Wish> findByUserIdAndContentId(Long userId, Long contentId);
 
     List<Wish> findAllByUserIdOrderByCreatedAtDescIdDesc(Long userId);
 

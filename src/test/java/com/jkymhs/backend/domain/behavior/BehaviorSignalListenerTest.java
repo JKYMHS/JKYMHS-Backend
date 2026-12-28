@@ -22,8 +22,10 @@ import java.time.LocalDateTime;
 import static com.jkymhs.backend.domain.content.ContentFixtures.attraction;
 import static com.jkymhs.backend.domain.content.ContentFixtures.content;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.assertj.core.api.Assertions.within;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -143,6 +145,40 @@ class BehaviorSignalListenerTest extends BehaviorTestSupport {
         });
         assertThat(preferenceProfileService.getProfile(user.getId(), null).lcls2Scores())
                 .containsEntry("VE07", 3.0);
+    }
+
+    @Test
+    @DisplayName("찜을 눌렀다 풀기를 되풀이해도 WISH 행동은 하나이고, 풀면 행동과 취향 점수가 사라진다")
+    void wishToggleDoesNotPileUp() throws Exception {
+        User user = saveUser(true);
+        String token = token(user);
+        for (int i = 0; i < 5; i++) {
+            mockMvc.perform(auth(post("/api/wishes/2"), token)).andExpect(status().isOk());
+            mockMvc.perform(auth(delete("/api/wishes/2"), token)).andExpect(status().isOk());
+        }
+        assertThat(behaviorEventRepository.count()).isZero();
+        assertThat(preferenceProfileRepository.count()).isZero();
+
+        mockMvc.perform(auth(post("/api/wishes/2"), token)).andExpect(status().isOk());
+
+        assertThat(behaviorEventRepository.count()).isEqualTo(1);
+        assertThat(preferenceProfileService.getProfile(user.getId(), null).lcls2Scores())
+                .containsEntry("VE07", 3.0);
+    }
+
+    @Test
+    @DisplayName("찜을 풀어도 같은 장소의 다른 행동과 다른 장소의 찜은 남는다")
+    void wishRemovalKeepsOtherSignals() throws Exception {
+        User user = saveUser(true);
+        String token = token(user);
+        publish(user, 1L, BehaviorSignalType.VIEW, null, NOW);
+        mockMvc.perform(auth(post("/api/wishes/1"), token)).andExpect(status().isOk());
+        mockMvc.perform(auth(post("/api/wishes/2"), token)).andExpect(status().isOk());
+
+        mockMvc.perform(auth(delete("/api/wishes/1"), token)).andExpect(status().isOk());
+
+        assertThat(preferenceProfileService.getProfile(user.getId(), null).lcls2Scores())
+                .containsOnly(entry("HS01", 1.0), entry("VE07", 3.0));
     }
 
     private void publish(User user, long contentId, BehaviorSignalType type, String companion, LocalDateTime at) {

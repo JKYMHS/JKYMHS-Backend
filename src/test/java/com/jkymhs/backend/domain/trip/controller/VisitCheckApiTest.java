@@ -2,8 +2,8 @@ package com.jkymhs.backend.domain.trip.controller;
 
 import com.jkymhs.backend.domain.trip.TripApiTestSupport;
 import com.jkymhs.backend.domain.user.entity.ConsentType;
-import com.jkymhs.backend.global.event.BehaviorSignalEvent;
 import com.jkymhs.backend.global.event.BehaviorSignalType;
+import com.jkymhs.backend.global.event.VisitCheckSignalEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -109,7 +109,8 @@ class VisitCheckApiTest extends TripApiTestSupport {
                 .extracting(row -> row.get("rating"))
                 .containsExactly(2, null, 3);
         // 경복궁 수정(5 → 2)은 다시 신호를 내지 않는다
-        assertThat(eventsOf(BehaviorSignalEvent.class)).extracting(BehaviorSignalEvent::contentId, BehaviorSignalEvent::type)
+        assertThat(eventsOf(VisitCheckSignalEvent.class)).flatExtracting(VisitCheckSignalEvent::signals)
+                .extracting(VisitCheckSignalEvent.Signal::contentId, VisitCheckSignalEvent.Signal::type)
                 .containsExactly(org.assertj.core.groups.Tuple.tuple(101L, BehaviorSignalType.VISIT_SATISFIED),
                         org.assertj.core.groups.Tuple.tuple(103L, BehaviorSignalType.VISIT_NEUTRAL));
         mockMvc.perform(auth(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
