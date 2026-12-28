@@ -12,6 +12,7 @@ import com.jkymhs.backend.domain.wish.service.WishService;
 import com.jkymhs.backend.global.event.BehaviorSignalEvent;
 import com.jkymhs.backend.global.event.BehaviorSignalType;
 import com.jkymhs.backend.global.event.ScheduleSaveSignalEvent;
+import com.jkymhs.backend.global.event.VisitCheckSignalEvent;
 import com.jkymhs.backend.global.event.WishChangedEvent;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -88,24 +89,42 @@ public class BehaviorRecorder {
         jdbcTemplate.update("INSERT INTO content_save_logs (user_id, content_id, created_at) VALUES "
                 + rows("(?, ?, ?)", contentIds.size()), logArgs.toArray());
 
-        if (!userConsentService.isAgreed(event.userId(), ConsentType.BEHAVIOR_DATA)) {
+        recordAll(event.userId(), contentIds.stream()
+                .map(id -> new VisitCheckSignalEvent.Signal(id, BehaviorSignalType.SCHEDULE_SAVE)).toList(),
+                event.companion(), event.tripId(), occurredAtTs);
+    }
+
+    /** 방문 확인 한 번에 답한 장소들을 한꺼번에 기록한다. 장소마다 {@link #record}를 부른 것과 결과가 같다 */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordVisitCheck(VisitCheckSignalEvent event) {
+        if (event.signals().isEmpty()) {
             return;
         }
-        Map<Long, ContentSnapshot> contents = contentService.findSnapshots(contentIds);
-        BehaviorSignalType type = BehaviorSignalType.SCHEDULE_SAVE;
+        LocalDateTime occurredAt = (event.occurredAt() != null ? event.occurredAt() : LocalDateTime.now(clock))
+                .truncatedTo(ChronoUnit.MICROS);
+        recordAll(event.userId(), event.signals(), event.companion(), event.tripId(), Timestamp.valueOf(occurredAt));
+    }
+
+    private void recordAll(Long userId, List<VisitCheckSignalEvent.Signal> signals, String companion, Long tripId,
+                           Timestamp occurredAt) {
+        if (!userConsentService.isAgreed(userId, ConsentType.BEHAVIOR_DATA)) {
+            return;
+        }
+        Map<Long, ContentSnapshot> contents = contentService.findSnapshots(
+                signals.stream().map(VisitCheckSignalEvent.Signal::contentId).distinct().toList());
         List<Object> eventArgs = new ArrayList<>();
-        for (Long contentId : contentIds) {
-            ContentSnapshot content = contents.get(contentId);
-            Collections.addAll(eventArgs, event.userId(), contentId, content == null ? null : content.lcls2(),
-                    type.name(), type.getWeight(), event.companion(), event.tripId(), occurredAtTs);
+        for (VisitCheckSignalEvent.Signal signal : signals) {
+            ContentSnapshot content = contents.get(signal.contentId());
+            Collections.addAll(eventArgs, userId, signal.contentId(), content == null ? null : content.lcls2(),
+                    signal.type().name(), signal.type().getWeight(), companion, tripId, occurredAt);
         }
         jdbcTemplate.update("INSERT INTO behavior_events (user_id, content_id, lcls2, event_type, weight, companion, "
-                + "trip_id, occurred_at) VALUES " + rows("(?, ?, ?, ?, ?, ?, ?, ?)", contentIds.size()),
+                + "trip_id, occurred_at) VALUES " + rows("(?, ?, ?, ?, ?, ?, ?, ?)", signals.size()),
                 eventArgs.toArray());
 
-        preferenceProfileService.recompute(event.userId(), PreferenceProfileService.COMMON);
-        if (event.companion() != null) {
-            preferenceProfileService.recompute(event.userId(), event.companion());
+        preferenceProfileService.recompute(userId, PreferenceProfileService.COMMON);
+        if (companion != null) {
+            preferenceProfileService.recompute(userId, companion);
         }
     }
 

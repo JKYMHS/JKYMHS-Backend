@@ -2,6 +2,7 @@ package com.jkymhs.backend.domain.behavior.service;
 
 import com.jkymhs.backend.global.event.BehaviorSignalEvent;
 import com.jkymhs.backend.global.event.ScheduleSaveSignalEvent;
+import com.jkymhs.backend.global.event.VisitCheckSignalEvent;
 import com.jkymhs.backend.global.event.WishChangedEvent;
 import lombok.RequiredArgsConstructor;
 import org.springframework.scheduling.annotation.Async;
@@ -25,6 +26,12 @@ public class BehaviorSignalListener {
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void on(ScheduleSaveSignalEvent event) {
         behaviorRecorder.recordScheduleSave(event);
+    }
+
+    @Async(BehaviorConfig.EXECUTOR)
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void on(VisitCheckSignalEvent event) {
+        behaviorRecorder.recordVisitCheck(event);
     }
 
     @Async(BehaviorConfig.EXECUTOR)
