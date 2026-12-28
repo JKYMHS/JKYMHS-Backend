@@ -11,6 +11,7 @@ import java.time.Duration;
 @ConfigurationProperties(prefix = "content-detail")
 public record ContentDetailProperties(
         @DefaultValue("7d") @NotNull Duration refreshAfter,
+        @DefaultValue("1h") @NotNull Duration partialRefreshAfter,
         @DefaultValue("10s") @NotNull Duration lockTtl
 ) {
 }

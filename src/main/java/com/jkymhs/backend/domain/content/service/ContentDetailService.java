@@ -128,7 +128,8 @@ public class ContentDetailService {
             if (extras.intro() == null && extras.imageUrls() == null) {
                 return null;
             }
-            return TourDetail.withoutCommon(extras.intro(), extras.imageUrls(), extras.petAllowed());
+            TourDetail detail = TourDetail.withoutCommon(extras.intro(), extras.imageUrls(), extras.petAllowed());
+            return extras.complete() ? detail : detail.incomplete();
         } catch (TourApiException e) {
             log.warn("TourAPI detailCommon2 failed for {}: {}", id, e.getMessage());
             return null;
@@ -138,8 +139,9 @@ public class ContentDetailService {
             return null;
         }
         Extras extras = fetchExtras(content);
-        return new TourDetail(common.get("overview"), common.get("homepage"), extras.intro(), extras.imageUrls(),
-                extras.petAllowed());
+        TourDetail detail = new TourDetail(common.get("overview"), common.get("homepage"), extras.intro(),
+                extras.imageUrls(), extras.petAllowed());
+        return extras.complete() ? detail : detail.incomplete();
     }
 
     // 하나가 실패하면 거기서 멈추고 받은 데까지만 돌려준다 (못 받은 값은 null)
@@ -148,6 +150,7 @@ public class ContentDetailService {
         TourIntro intro = null;
         List<String> imageUrls = null;
         Boolean petAllowed = null;
+        boolean complete = false;
         try {
             intro = TourApiItems.toIntro(tourApiClient.detailIntro(id, content.getTourContentTypeId()));
             imageUrls = tourApiClient.detailImages(id).stream()
@@ -159,13 +162,14 @@ public class ContentDetailService {
             if (content.getPetAllowed() == null) {
                 petAllowed = TourApiItems.petAllowed(tourApiClient.detailPetTour(id));
             }
+            complete = true;
         } catch (TourApiException e) {
             log.warn("TourAPI detail partially failed for {}: {}", id, e.getMessage());
         }
-        return new Extras(intro, imageUrls, petAllowed);
+        return new Extras(intro, imageUrls, petAllowed, complete);
     }
 
-    private record Extras(TourIntro intro, List<String> imageUrls, Boolean petAllowed) {
+    private record Extras(TourIntro intro, List<String> imageUrls, Boolean petAllowed, boolean complete) {
     }
 
     private void releaseLock(String key, String token) {
